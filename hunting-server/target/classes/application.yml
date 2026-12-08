@@ -1,0 +1,54 @@
+server:
+  port: 18080
+  servlet:
+    context-path: /api
+
+spring:
+  application:
+    name: server-agent
+  # MCP ???????? t_edge_node ?????????? connections?
+  ai:
+    mcp:
+      client:
+        enabled: false
+  # JSON ????????LocalDateTime ? JacksonConfig ????????????
+  jackson:
+    time-zone: Asia/Shanghai
+  datasource:
+    url: "jdbc:mysql://localhost:3306/hunting?createDatabaseIfNotExist=true&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: root
+    password: "root@12345678"
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  quartz:
+    job-store-type: jdbc
+    jdbc:
+      initialize-schema: never
+    overwrite-existing-jobs: false
+    wait-for-jobs-to-complete-on-shutdown: true
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceName: serverAgentScheduler
+          jobStore:
+            driverDelegateClass: org.quartz.impl.jdbcjobstore.StdJDBCDelegate
+            tablePrefix: QRTZ_
+            isClustered: false
+
+app:
+  hunting-platform-url: "http://127.0.0.1:8088"
+  hunting-platform-token: "hunting-platform-token-12345678"
+  rocketmq:
+    endpoints: "127.0.0.1:8081"
+    topic: "talent-hunting"
+    consumer-group: "server-agent-hunting"
+    request-timeout-seconds: "10"
+    consumption-thread-count: "5"
+  security:
+    jwt:
+      secret: ${JWT_SECRET:1093HJXHJYSYFUIEUHGGIRGHJSJKHDLKASJDLklAKLSHDHKGETKASDYUOIYEGBLJLSJDGHJ02989739643724578612368}
+      expiration-seconds: ${JWT_EXPIRATION_SECONDS:3600}
