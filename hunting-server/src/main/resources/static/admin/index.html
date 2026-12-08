@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>猎头服务管理后台</title>
+  <!-- ElementPlus 样式（本地） -->
+  <link rel="stylesheet" href="./lib/element-plus.css" />
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    #app { height: 100%; }
+
+    /* 登录页 */
+    .login-wrap { height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%); }
+    .login-card { width: 380px; padding: 12px 8px; }
+    .login-title { font-size: 22px; font-weight: 600; text-align: center; margin-bottom: 24px; color: #303133; }
+    .login-tip { text-align: center; color: #909399; font-size: 12px; margin-top: 12px; }
+
+    /* 布局 */
+    .app-aside { background-color: #304156; transition: width .25s; overflow: hidden; }
+    .app-logo { height: 60px; line-height: 60px; text-align: center; color: #fff; font-size: 18px;
+      font-weight: 600; letter-spacing: 2px; white-space: nowrap; overflow: hidden; }
+    .app-aside .el-menu { border-right: none; }
+    .app-header { background: #fff; border-bottom: 1px solid #e6e6e6; display: flex;
+      align-items: center; justify-content: space-between; padding: 0 16px; }
+    .header-left { display: flex; align-items: center; gap: 12px; }
+    .header-right .user-info { display: inline-flex; align-items: center; cursor: pointer; color: #606266; }
+    .app-main { background-color: #f0f2f5; padding: 16px; }
+
+    /* 通用页面 */
+    .toolbar { display: flex; align-items: center; gap: 8px; }
+    .stat-card { border-radius: 6px; }
+    .stat-label { color: #909399; font-size: 13px; }
+    .stat-value { font-size: 28px; font-weight: 600; color: #303133; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- 本地 CDN 资源（下载到 static/admin/lib，无构建、无外网依赖） -->
+  <script src="./lib/vue.global.prod.js"></script>
+  <script src="./lib/vue-router.global.prod.js"></script>
+  <script src="./lib/element-plus.full.min.js"></script>
+  <script src="./lib/element-plus.zh-cn.min.js"></script>
+  <script src="./lib/element-plus-icons.iife.min.js"></script>
+
+  <!-- 业务脚本 -->
+  <script src="./js/api.js"></script>
+  <script src="./js/views.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
