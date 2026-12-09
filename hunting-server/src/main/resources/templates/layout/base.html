@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:fragment="base(title, content)" lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title th:text="${title} + ' - 猎头服务管理后台'">管理后台</title>
+  <link rel="stylesheet" th:href="@{/admin/assets/bootstrap.min.css}"/>
+  <link rel="stylesheet" th:href="@{/admin/css/admin.css}"/>
+  <!-- 注入 context-path 供前端 JS 拼接 API 地址 -->
+  <script th:inline="javascript">
+    window.__CTX__ = /*[[@{/}]]*/ '/';
+  </script>
+</head>
+<body>
+<div class="admin-wrapper">
+  <th:block th:replace="~{fragments/sidebar :: sidebar}"></th:block>
+  <div class="admin-main">
+    <th:block th:replace="~{fragments/header :: header(${title})}"></th:block>
+    <div class="admin-content" th:replace="${content}"></div>
+  </div>
+</div>
+
+<script th:src="@{/admin/assets/jquery.min.js}"></script>
+<script th:src="@{/admin/assets/bootstrap.bundle.min.js}"></script>
+<script th:src="@{/admin/js/common.js}"></script>
+<script th:src="@{/admin/js/crud.js}"></script>
+<script>
+  $(function () {
+    if (!Admin.requireLogin()) return;
+    $('#current-user').text(Admin.getUser() || '管理员');
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('仪表盘', ~{::main})}">
+<body>
+<main>
+  <div class="stat-grid">
+    <div class="stat-card"><div class="label">任务总数</div><div class="value" id="stat-tasks">-</div></div>
+    <div class="stat-card"><div class="label">账号总数</div><div class="value" id="stat-accounts">-</div></div>
+    <div class="stat-card"><div class="label">渠道总数</div><div class="value" id="stat-channels">-</div></div>
+    <div class="stat-card"><div class="label">边缘节点</div><div class="value" id="stat-edgenodes">-</div></div>
+  </div>
+  <div class="page-card">
+    <h6 class="mb-3">系统说明</h6>
+    <p class="text-muted mb-1">猎头服务管理后台 · Thymeleaf + jQuery + Bootstrap 5 实现，异步局部刷新。</p>
+    <ul class="text-muted mb-0">
+      <li>消费 RocketMQ 寻人任务，落库后由调度器分发到边缘节点账号。</li>
+      <li>通过 MCP 协议调用边缘节点工具，执行寻人 / 发布岗位 / 聊天采集。</li>
+      <li>Quartz 定时任务驱动 ChatJob 周期性采集聊天数据。</li>
+    </ul>
+  </div>
+  <script>
+    $(function () {
+      var map = [
+        { id: '#stat-tasks', res: 'tasks' },
+        { id: '#stat-accounts', res: 'accounts' },
+        { id: '#stat-channels', res: 'channels' },
+        { id: '#stat-edgenodes', res: 'edge-nodes' }
+      ];
+      map.forEach(function (m) {
+        Admin.ajax({ url: Admin.apiUrl(m.res) + '?page=1&pageSize=1', method: 'GET' })
+          .done(function (res) { $(m.id).text(res.total || 0); })
+          .fail(function () { $(m.id).text(0); });
+      });
+    });
+  </script>
+</main>
+</body>
+</html>

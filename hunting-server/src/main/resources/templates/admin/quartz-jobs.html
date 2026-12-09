@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('定时任务', ~{::main})}">
+<body>
+<main>
+  <div id="crud-root"></div>
+  <script th:inline="javascript">
+    $(function () {
+      Crud.init({
+        resource: 'quartz/jobs',
+        paginated: false,
+        keywordPlaceholder: '任务名 / 分组 / 类名',
+        idField: 'name',
+        editUrl: function (row) {
+          return 'quartz/jobs/' + encodeURIComponent(row.group) + '/' + encodeURIComponent(row.name);
+        },
+        columns: [
+          { field: 'name', title: '任务名', width: '160px' },
+          { field: 'group', title: '分组', width: '120px' },
+          { field: 'className', title: '任务类' },
+          { field: 'schedule', title: '调度表达式', width: '180px' },
+          { field: 'scheduleType', title: '类型', width: '90px' },
+          { field: 'state', title: '状态', width: '100px', type: 'badge' },
+          { field: 'nextFireTime', title: '下次触发', width: '170px', type: 'date' },
+          { field: 'previousFireTime', title: '上次触发', width: '170px', type: 'date' }
+        ],
+        formFields: [
+          { name: 'name', label: '任务名', type: 'text' },
+          { name: 'group', label: '分组', type: 'text' },
+          { name: 'className', label: '任务类', type: 'text' },
+          { name: 'description', label: '描述', type: 'text' },
+          { name: 'scheduleType', label: '调度类型', type: 'select', options: [
+            { label: 'CRON 表达式', value: 'CRON' }, { label: '固定间隔(秒)', value: 'INTERVAL' }
+          ]},
+          { name: 'cronExpression', label: 'Cron 表达式', type: 'text' },
+          { name: 'intervalSeconds', label: '间隔秒数', type: 'number' }
+        ],
+        actions: [
+          { label: '编辑', class: 'btn btn-sm btn-outline-primary', run: function (row, ctx) { ctx.edit(row); } },
+          { label: '暂停/恢复', class: 'btn btn-sm btn-outline-warning', run: function (row, ctx) {
+            ctx.action(row.state === 'PAUSED' ? 'resume' : 'pause', row);
+          }},
+          { label: '触发', class: 'btn btn-sm btn-outline-info', run: function (row, ctx) { ctx.action('trigger', row); } },
+          { label: '删除', class: 'btn btn-sm btn-outline-danger', run: function (row, ctx) { ctx.remove(row); } }
+        ]
+      });
+    });
+  </script>
+</main>
+</body>
+</html>

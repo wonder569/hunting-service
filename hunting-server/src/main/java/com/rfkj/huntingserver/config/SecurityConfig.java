@@ -45,7 +45,8 @@ public class SecurityConfig {
                 .httpBasic(basic -> basic.disable())
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/login", "/error").permitAll()
-                        .requestMatchers("/admin/**").hasRole("ADMIN")
+                        // 中后台管理面板页面与静态资源公开访问，业务接口仍需 Bearer Token
+                        .requestMatchers("/admin/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(exception -> exception.authenticationEntryPoint(authenticationEntryPoint))
                 .logout(logout -> logout

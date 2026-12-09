@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('边缘节点', ~{::main})}">
+<body>
+<main>
+  <div id="crud-root"></div>
+  <script th:inline="javascript">
+    $(function () {
+      Crud.init({
+        resource: 'edge-nodes',
+        keywordPlaceholder: '节点名称 / URL',
+        columns: [
+          { field: 'id', title: 'ID', width: '70px' },
+          { field: 'nodeName', title: '节点名称' },
+          { field: 'nodeUrl', title: '节点URL' },
+          { field: 'lastActiveTime', title: '最后活跃', width: '170px', type: 'date' }
+        ],
+        formFields: [
+          { name: 'nodeName', label: '节点名称', type: 'text' },
+          { name: 'nodeUrl', label: '节点URL', type: 'text' },
+          { name: 'nodeToken', label: '节点Token', type: 'password' }
+        ]
+      });
+    });
+  </script>
+</main>
+</body>
+</html>

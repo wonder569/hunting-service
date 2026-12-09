@@ -1,0 +1,85 @@
+/* ===== 中后台管理面板公共样式（Bootstrap 5 之上） ===== */
+:root {
+  --sidebar-width: 220px;
+  --sidebar-bg: #304156;
+  --sidebar-text: #bfcbd9;
+  --sidebar-active: #409eff;
+  --header-h: 56px;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f0f2f5; color: #303133; }
+
+a { text-decoration: none; }
+
+/* ---------- 布局 ---------- */
+.admin-wrapper { min-height: 100vh; }
+.admin-sidebar {
+  position: fixed; top: 0; left: 0; bottom: 0; width: var(--sidebar-width);
+  background: var(--sidebar-bg); color: var(--sidebar-text); overflow-y: auto; z-index: 100;
+}
+.admin-sidebar .logo {
+  height: var(--header-h); line-height: var(--header-h); text-align: center;
+  color: #fff; font-size: 17px; font-weight: 600; letter-spacing: 1px;
+  border-bottom: 1px solid #1f2d3d;
+}
+.admin-sidebar .nav-link {
+  color: var(--sidebar-text); padding: 12px 20px; display: flex; align-items: center; gap: 10px;
+  border-left: 3px solid transparent; transition: all .2s;
+}
+.admin-sidebar .nav-link:hover { color: #fff; background: #263445; }
+.admin-sidebar .nav-link.active { color: #fff; background: #263445; border-left-color: var(--sidebar-active); }
+.admin-sidebar .nav-link i { width: 16px; text-align: center; }
+
+.admin-main { margin-left: var(--sidebar-width); min-height: 100vh; display: flex; flex-direction: column; }
+.admin-header {
+  height: var(--header-h); background: #fff; border-bottom: 1px solid #e6e6e6;
+  display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
+  position: sticky; top: 0; z-index: 50;
+}
+.admin-header .breadcrumb { margin: 0; }
+.admin-header .user-box { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.admin-content { padding: 16px; flex: 1; }
+
+/* ---------- 卡片/工具栏 ---------- */
+.page-card { background: #fff; border-radius: 4px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.crud-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.crud-toolbar .ms-auto { margin-left: auto; }
+
+/* ---------- 表格 ---------- */
+.table-wrap { overflow-x: auto; }
+table.data-table { width: 100%; margin-bottom: 0; }
+table.data-table th { background: #fafafa; white-space: nowrap; }
+table.data-table td, table.data-table th { vertical-align: middle; }
+.col-actions { white-space: nowrap; width: 1%; }
+.empty-row td { text-align: center; color: #909399; padding: 30px 0; }
+
+/* ---------- 分页 ---------- */
+.pagination-wrap { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 12px; }
+.pagination-wrap .total { color: #606266; font-size: 13px; }
+
+/* ---------- 徽章 ---------- */
+.badge-status { font-weight: 500; }
+.badge-PENDING, .badge-WAIT { background: #fdf6ec; color: #e6a23c; }
+.badge-RUNNING, .badge-ACTIVE, .badge-NORMAL { background: #ecf5ff; color: #409eff; }
+.badge-SUCCESS, .badge-COMPLETED { background: #f0f9eb; color: #67c23a; }
+.badge-FAILED, .badge-ERROR, .badge-EXCEPTION { background: #fef0f0; color: #f56c6c; }
+.badge-CANCELLED, .badge-PAUSED { background: #f4f4f5; color: #909399; }
+
+/* ---------- 登录页 ---------- */
+.login-page {
+  min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+}
+.login-card { width: 380px; background: #fff; border-radius: 8px; padding: 32px 28px; box-shadow: 0 8px 24px rgba(0,0,0,.15); }
+.login-card h3 { text-align: center; margin-bottom: 24px; font-weight: 600; }
+.login-card .tip { text-align: center; color: #909399; font-size: 12px; margin-top: 12px; }
+
+/* ---------- 仪表盘 ---------- */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.stat-card { background: #fff; border-radius: 6px; padding: 20px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.stat-card .label { color: #909399; font-size: 13px; }
+.stat-card .value { font-size: 30px; font-weight: 600; margin-top: 6px; color: #303133; }
+
+/* toast */
+.toast-container { position: fixed; top: 20px; right: 20px; z-index: 9999; }
