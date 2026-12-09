@@ -1,42 +1,49 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('任务管理', ~{::main})}">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+<head>
+    <title>任务管理</title>
+</head>
 <body>
-<main>
-  <div id="crud-root"></div>
-  <script th:inline="javascript">
-    $(function () {
-      Crud.init({
-        resource: 'tasks',
-        keywordPlaceholder: '任务ID / 类型 / 状态',
-        columns: [
-          { field: 'id', title: 'ID', width: '70px' },
-          { field: 'taskId', title: '任务ID' },
-          { field: 'traceId', title: 'TraceID' },
-          { field: 'taskType', title: '类型', width: '120px' },
-          { field: 'taskStatus', title: '状态', width: '110px', type: 'badge' },
-          { field: 'targetCount', title: '目标数', width: '90px' },
-          { field: 'foundCount', title: '已找到', width: '90px' },
-          { field: 'uploadedCount', title: '已上传', width: '90px' }
-        ],
-        formFields: [
-          { name: 'taskId', label: '任务ID', type: 'text' },
-          { name: 'traceId', label: 'TraceID', type: 'text' },
-          { name: 'idempotencyKey', label: '幂等键', type: 'text' },
-          { name: 'taskType', label: '任务类型', type: 'text' },
-          { name: 'taskStatus', label: '任务状态', type: 'select', options: [
-            { label: 'PENDING', value: 'PENDING' }, { label: 'RUNNING', value: 'RUNNING' },
-            { label: 'SUCCESS', value: 'SUCCESS' }, { label: 'FAILED', value: 'FAILED' },
-            { label: 'CANCELLED', value: 'CANCELLED' }
-          ]},
-          { name: 'targetCount', label: '目标数量', type: 'number' },
-          { name: 'foundCount', label: '已找到数量', type: 'number' },
-          { name: 'uploadedCount', label: '已上传数量', type: 'number' },
-          { name: 'paramsPayload', label: '任务参数', type: 'textarea' },
-          { name: 'resultPayload', label: '任务结果', type: 'textarea' }
-        ]
-      });
-    });
-  </script>
+<main id="page-content" class="admin-content" th:fragment="content">
+    <div class="page-card table-card">
+        <div class="card-head">
+            <div class="card-head-text">
+                <h5>任务管理</h5>
+                <div class="text-muted small">进度按「已找到 / 目标数」计算，完整参数与结果在弹窗中编辑。</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
+            <form class="filter-form" data-filter-form autocomplete="off">
+                <input type="search" class="form-control form-control-sm" name="taskId" data-filter-field="taskId" placeholder="任务ID">
+                <input type="search" class="form-control form-control-sm" name="traceId" data-filter-field="traceId" placeholder="traceId">
+                <input type="search" class="form-control form-control-sm" name="taskType" data-filter-field="taskType" placeholder="类型">
+                <input type="search" class="form-control form-control-sm" name="taskStatus" data-filter-field="taskStatus" placeholder="状态">
+                <button type="submit" class="btn btn-sm btn-primary">查询</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
+            </form>
+        </div>
+        <div class="table-wrap">
+            <table class="table table-hover align-middle w-100"
+                   data-dt data-dt-url="/admin/api/dt/tasks" data-dt-order="0,desc"
+                   data-crud-resource="/admin/api/tasks">
+                <thead>
+                <tr>
+                    <th data-field="id" data-width="70px">ID</th>
+                    <th data-field="taskId">任务ID</th>
+                    <th data-field="taskType" data-width="90px">类型</th>
+                    <th data-field="taskStatus" data-render="badge" data-width="110px">状态</th>
+                    <th data-field="foundCount" data-render="progress"
+                        data-value-field="foundCount" data-total-field="targetCount"
+                        data-orderable="false" data-width="150px">进度</th>
+                    <th data-field="uploadedCount" data-width="90px">已上传</th>
+                    <th data-field="traceId"  data-maxlen="24">traceId</th>
+                    <th data-field="paramsBrief"  data-maxlen="32"
+                        data-orderable="false">参数摘要</th>
+                </tr>
+                </thead>
+            </table>
+        </div>
+    </div>
 </main>
 </body>
 </html>

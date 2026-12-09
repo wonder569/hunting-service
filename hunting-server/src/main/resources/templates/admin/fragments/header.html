@@ -1,0 +1,14 @@
+<header class="admin-header" th:fragment="header" xmlns:th="http://www.thymeleaf.org">
+    <div class="header-title">
+        <span class="text-muted">中后台模板管理系统</span>
+        <span class="sep">/</span>
+        <strong th:text="${pageTitle}">页面</strong>
+    </div>
+    <div class="user-box">
+        <span class="user-avatar" th:text="${#strings.isEmpty(currentUser) ? 'A' : #strings.substring(currentUser,0,1)}">A</span>
+        <span class="user-name" th:text="${#strings.isEmpty(currentUser) ? '未登录' : currentUser}">admin</span>
+        <form th:action="@{/logout}" method="post" class="m-0">
+            <button type="submit" class="btn btn-sm btn-outline-secondary">退出</button>
+        </form>
+    </div>
+</header>

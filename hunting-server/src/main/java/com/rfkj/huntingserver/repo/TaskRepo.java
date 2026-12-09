@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 public interface TaskRepo extends JpaRepository<Task, Integer>, JpaSpecificationExecutor<Task> {
     boolean existsByTaskId(String taskId);
 
+    boolean existsByTaskIdAndIdNot(String taskId, Integer id);
 
     @Query("select t from Task t where t.taskId = ?1")
     Task findByTaskId(String taskId);

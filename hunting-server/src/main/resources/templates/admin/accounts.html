@@ -1,34 +1,45 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('账号管理', ~{::main})}">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+<head>
+    <title>账号管理</title>
+</head>
 <body>
-<main>
-  <div id="crud-root"></div>
-  <script th:inline="javascript">
-    $(function () {
-      Crud.init({
-        resource: 'accounts',
-        keywordPlaceholder: '账号 / 持有人 / 描述',
-        columns: [
-          { field: 'id', title: 'ID', width: '70px' },
-          { field: 'accountNumber', title: '账号' },
-          { field: 'accountUsername', title: '持有人' },
-          { field: 'accountDesc', title: '描述' },
-          { field: 'chatProps', title: '聊天道具', width: '100px' },
-          { field: 'relateChannel', title: '关联渠道', width: '100px' },
-          { field: 'relateEdgeNode', title: '关联节点', width: '100px' }
-        ],
-        formFields: [
-          { name: 'accountNumber', label: '账号', type: 'text' },
-          { name: 'accountPassword', label: '账号密码', type: 'password' },
-          { name: 'accountUsername', label: '账号持有人', type: 'text' },
-          { name: 'accountDesc', label: '账号描述', type: 'text' },
-          { name: 'chatProps', label: '聊天道具数量', type: 'number' },
-          { name: 'relateChannel', label: '关联渠道ID', type: 'number' },
-          { name: 'relateEdgeNode', label: '关联节点ID', type: 'number' }
-        ]
-      });
-    });
-  </script>
+<main id="page-content" class="admin-content" th:fragment="content">
+    <div class="page-card table-card">
+        <div class="card-head">
+            <div class="card-head-text">
+                <h5>账号管理</h5>
+                <div class="text-muted small">账号密码不在列表下发；渠道与节点在弹窗中下拉选择。</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
+            <form class="filter-form" data-filter-form autocomplete="off">
+                <input type="search" class="form-control form-control-sm" name="accountNumber" data-filter-field="accountNumber" placeholder="账号">
+                <input type="search" class="form-control form-control-sm" name="accountUsername" data-filter-field="accountUsername" placeholder="持有人">
+                <input type="search" class="form-control form-control-sm" name="accountDesc" data-filter-field="accountDesc" placeholder="描述">
+                <input type="number" class="form-control form-control-sm" name="chatProps" data-filter-field="chatProps" placeholder="聊天道具">
+                <button type="submit" class="btn btn-sm btn-primary">查询</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
+            </form>
+        </div>
+        <div class="table-wrap">
+            <table class="table table-hover align-middle w-100"
+                   data-dt data-dt-url="/admin/api/dt/accounts" data-dt-order="0,asc"
+                   data-crud-resource="/admin/api/accounts">
+                <thead>
+                <tr>
+                    <th data-field="id" data-width="70px">ID</th>
+                    <th data-field="accountNumber">账号</th>
+                    <th data-field="accountUsername">持有人</th>
+                    <th data-field="relateChannelName" data-orderable="false">关联渠道</th>
+                    <th data-field="relateEdgeNodeName" data-orderable="false">关联节点</th>
+                    <th data-field="chatProps" data-width="90px">聊天道具</th>
+                    <th data-field="accountDesc" data-render="truncate" data-maxlen="36">描述</th>
+                </tr>
+                </thead>
+            </table>
+        </div>
+    </div>
 </main>
 </body>
 </html>

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:fragment="layout(title, content)">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
+    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
+    <title th:replace="${title}">管理后台</title>
+    <link rel="stylesheet" th:href="@{/bootstrap.min.css}">
+    <link rel="stylesheet" th:href="@{/DataTables-3.1.6/css/dataTables.bootstrap5.min.css}">
+    <link rel="stylesheet" th:href="@{/css/admin.css}">
+</head>
+<body>
+<div class="admin-wrapper">
+    <aside th:replace="~{admin/fragments/sidebar :: sidebar}"></aside>
+    <div class="admin-main">
+        <header th:replace="~{admin/fragments/header :: header}"></header>
+        <main class="admin-content" th:replace="${content}"></main>
+    </div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+
+<script th:inline="javascript">
+    window.__CTX__ = /*[[@{/}]]*/ '/';
+</script>
+<script th:src="@{/jquery.min.js}"></script>
+<script th:src="@{/bootstrap.bundle.min.js}"></script>
+<script th:src="@{/DataTables-3.1.6/js/dataTables.min.js}"></script>
+<script th:src="@{/DataTables-3.1.6/js/dataTables.bootstrap5.min.js}"></script>
+<script th:src="@{/js/modal.js}"></script>
+<script th:src="@{/js/admin.js}"></script>
+</body>
+</html>

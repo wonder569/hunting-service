@@ -1,27 +1,42 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('边缘节点', ~{::main})}">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+<head>
+    <title>边缘节点</title>
+</head>
 <body>
-<main>
-  <div id="crud-root"></div>
-  <script th:inline="javascript">
-    $(function () {
-      Crud.init({
-        resource: 'edge-nodes',
-        keywordPlaceholder: '节点名称 / URL',
-        columns: [
-          { field: 'id', title: 'ID', width: '70px' },
-          { field: 'nodeName', title: '节点名称' },
-          { field: 'nodeUrl', title: '节点URL' },
-          { field: 'lastActiveTime', title: '最后活跃', width: '170px', type: 'date' }
-        ],
-        formFields: [
-          { name: 'nodeName', label: '节点名称', type: 'text' },
-          { name: 'nodeUrl', label: '节点URL', type: 'text' },
-          { name: 'nodeToken', label: '节点Token', type: 'password' }
-        ]
-      });
-    });
-  </script>
+<main id="page-content" class="admin-content" th:fragment="content">
+    <div class="page-card table-card">
+        <div class="card-head">
+            <div class="card-head-text">
+                <h5>边缘节点</h5>
+                <div class="text-muted small">节点 Token 不下发；编辑时留空表示不修改 Token。</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
+            <form class="filter-form" data-filter-form autocomplete="off">
+                <input type="search" class="form-control form-control-sm" name="nodeName" data-filter-field="nodeName" placeholder="节点名称">
+                <input type="search" class="form-control form-control-sm" name="nodeUrl" data-filter-field="nodeUrl" placeholder="节点地址">
+                <button type="submit" class="btn btn-sm btn-primary">查询</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
+            </form>
+        </div>
+        <div class="table-wrap">
+            <table class="table table-hover align-middle w-100"
+                   data-dt data-dt-url="/admin/api/dt/edge-nodes" data-dt-order="0,asc"
+                   data-crud-resource="/admin/api/edge-nodes">
+                <thead>
+                <tr>
+                    <th data-field="id" data-width="70px">ID</th>
+                    <th data-field="nodeName">节点名称</th>
+                    <th data-field="nodeUrl">节点地址</th>
+                    <th data-field="lastActiveTime" data-width="180px">最后活跃时间</th>
+                    <th data-field="hasToken" data-render="bool" data-map='{"true":"已配置","false":"未配置"}'
+                        data-width="100px">Token</th>
+                </tr>
+                </thead>
+            </table>
+        </div>
+    </div>
 </main>
 </body>
 </html>

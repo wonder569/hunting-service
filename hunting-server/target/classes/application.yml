@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: server-agent
+  devtools:
+    restart:
+      enabled: true
   thymeleaf:
     cache: false
     prefix: classpath:/templates/
@@ -21,7 +24,7 @@ spring:
     password: "root@12345678"
   jpa:
     hibernate:
-      ddl-auto: none
+      ddl-auto: update
     open-in-view: false
   quartz:
     job-store-type: jdbc

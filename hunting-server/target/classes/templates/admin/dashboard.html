@@ -1,37 +1,66 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('仪表盘', ~{::main})}">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+<head>
+    <title>仪表盘</title>
+</head>
 <body>
-<main>
-  <div class="stat-grid">
-    <div class="stat-card"><div class="label">任务总数</div><div class="value" id="stat-tasks">-</div></div>
-    <div class="stat-card"><div class="label">账号总数</div><div class="value" id="stat-accounts">-</div></div>
-    <div class="stat-card"><div class="label">渠道总数</div><div class="value" id="stat-channels">-</div></div>
-    <div class="stat-card"><div class="label">边缘节点</div><div class="value" id="stat-edgenodes">-</div></div>
-  </div>
-  <div class="page-card">
-    <h6 class="mb-3">系统说明</h6>
-    <p class="text-muted mb-1">猎头服务管理后台 · Thymeleaf + jQuery + Bootstrap 5 实现，异步局部刷新。</p>
-    <ul class="text-muted mb-0">
-      <li>消费 RocketMQ 寻人任务，落库后由调度器分发到边缘节点账号。</li>
-      <li>通过 MCP 协议调用边缘节点工具，执行寻人 / 发布岗位 / 聊天采集。</li>
-      <li>Quartz 定时任务驱动 ChatJob 周期性采集聊天数据。</li>
-    </ul>
-  </div>
-  <script>
-    $(function () {
-      var map = [
-        { id: '#stat-tasks', res: 'tasks' },
-        { id: '#stat-accounts', res: 'accounts' },
-        { id: '#stat-channels', res: 'channels' },
-        { id: '#stat-edgenodes', res: 'edge-nodes' }
-      ];
-      map.forEach(function (m) {
-        Admin.ajax({ url: Admin.apiUrl(m.res) + '?page=1&pageSize=1', method: 'GET' })
-          .done(function (res) { $(m.id).text(res.total || 0); })
-          .fail(function () { $(m.id).text(0); });
-      });
-    });
-  </script>
+<main id="page-content" class="admin-content" th:fragment="content">
+    <div class="stat-grid">
+        <div class="stat-card">
+            <div class="label">任务总数</div>
+            <div class="value" th:text="${stats.tasks}">0</div>
+            <div class="hint">采集 / 上传 / 沟通任务</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">候选人</div>
+            <div class="value" th:text="${stats.candidates}">0</div>
+            <div class="hint">去重后入库</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">账号</div>
+            <div class="value" th:text="${stats.accounts}">0</div>
+            <div class="hint">渠道采集账号</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">渠道 / 节点</div>
+            <div class="value">
+                <span th:text="${stats.channels}">0</span>
+                <span class="text-muted" style="font-size:16px"> / </span>
+                <span th:text="${stats.edgeNodes}">0</span>
+            </div>
+            <div class="hint">渠道数 / 边缘节点数</div>
+        </div>
+    </div>
+
+    <div class="page-card">
+        <div class="card-head">
+            <div>
+                <h5>快捷入口</h5>
+                <div class="text-muted small">列表统一由 jQuery DataTables 服务端分页渲染，接口返回 DTO。</div>
+            </div>
+        </div>
+        <div class="quick-grid">
+            <a class="quick-card" th:href="@{/admin/tasks}" data-partial>
+                <strong>任务管理</strong><span>查看任务状态与进度</span>
+            </a>
+            <a class="quick-card" th:href="@{/admin/candidates}" data-partial>
+                <strong>候选人</strong><span>来源、沟通状态、是否入库</span>
+            </a>
+            <a class="quick-card" th:href="@{/admin/accounts}" data-partial>
+                <strong>账号管理</strong><span>账号与渠道/节点绑定关系</span>
+            </a>
+            <a class="quick-card" th:href="@{/admin/channels}" data-partial>
+                <strong>渠道管理</strong><span>渠道权重与登录方式</span>
+            </a>
+            <a class="quick-card" th:href="@{/admin/edge-nodes}" data-partial>
+                <strong>边缘节点</strong><span>节点存活与 Token 配置</span>
+            </a>
+            <a class="quick-card" th:href="@{/admin/users}" data-partial>
+                <strong>用户管理</strong><span>后台账号启停</span>
+            </a>
+        </div>
+    </div>
 </main>
 </body>
 </html>

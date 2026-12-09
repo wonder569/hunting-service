@@ -1,32 +1,48 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('用户管理', ~{::main})}">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+<head>
+    <title>用户管理</title>
+</head>
 <body>
-<main>
-  <div id="crud-root"></div>
-  <script th:inline="javascript">
-    $(function () {
-      Crud.init({
-        resource: 'users',
-        keywordPlaceholder: '用户名 / 邮箱 / 手机号',
-        columns: [
-          { field: 'id', title: 'ID', width: '70px' },
-          { field: 'username', title: '用户名' },
-          { field: 'email', title: '邮箱' },
-          { field: 'phone', title: '手机号' },
-          { field: 'enabled', title: '状态', width: '100px', type: 'badge' }
-        ],
-        formFields: [
-          { name: 'username', label: '用户名', type: 'text' },
-          { name: 'password', label: '密码', type: 'password' },
-          { name: 'email', label: '邮箱', type: 'text' },
-          { name: 'phone', label: '手机号', type: 'text' },
-          { name: 'enabled', label: '是否启用', type: 'select', options: [
-            { label: '启用', value: 'true' }, { label: '禁用', value: 'false' }
-          ]}
-        ]
-      });
-    });
-  </script>
+<main id="page-content" class="admin-content" th:fragment="content">
+    <div class="page-card table-card">
+        <div class="card-head">
+            <div class="card-head-text">
+                <h5>用户管理</h5>
+                <div class="text-muted small">密码不在列表下发；编辑时留空表示不修改密码。</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
+            <form class="filter-form" data-filter-form autocomplete="off">
+                <input type="search" class="form-control form-control-sm" name="username" data-filter-field="username" placeholder="用户名">
+                <input type="search" class="form-control form-control-sm" name="email" data-filter-field="email" placeholder="邮箱">
+                <input type="search" class="form-control form-control-sm" name="phone" data-filter-field="phone" placeholder="手机号">
+                <select class="form-select form-select-sm" name="enabled" data-filter-field="enabled">
+                    <option value="">状态：全部</option>
+                    <option value="true">启用</option>
+                    <option value="false">停用</option>
+                </select>
+                <button type="submit" class="btn btn-sm btn-primary">查询</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
+            </form>
+        </div>
+        <div class="table-wrap">
+            <table class="table table-hover align-middle w-100"
+                   data-dt data-dt-url="/admin/api/dt/users" data-dt-order="0,asc"
+                   data-crud-resource="/admin/api/users">
+                <thead>
+                <tr>
+                    <th data-field="id" data-width="70px">ID</th>
+                    <th data-field="username" data-render="avatar">用户名</th>
+                    <th data-field="email">邮箱</th>
+                    <th data-field="phone">手机号</th>
+                    <th data-field="enabled" data-render="bool" data-map='{"true":"启用","false":"停用"}'
+                        data-width="90px">状态</th>
+                </tr>
+                </thead>
+            </table>
+        </div>
+    </div>
 </main>
 </body>
 </html>

@@ -1,31 +1,44 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('渠道管理', ~{::main})}">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+<head>
+    <title>渠道管理</title>
+</head>
 <body>
-<main>
-  <div id="crud-root"></div>
-  <script th:inline="javascript">
-    $(function () {
-      Crud.init({
-        resource: 'channels',
-        keywordPlaceholder: '渠道名称 / URL / 登录类型',
-        columns: [
-          { field: 'id', title: 'ID', width: '70px' },
-          { field: 'channelName', title: '渠道名称' },
-          { field: 'channelUrl', title: '渠道URL' },
-          { field: 'loginType', title: '登录类型', width: '120px' },
-          { field: 'weight', title: '权重', width: '90px' },
-          { field: 'channelDesc', title: '描述' }
-        ],
-        formFields: [
-          { name: 'channelName', label: '渠道名称', type: 'text' },
-          { name: 'channelUrl', label: '渠道URL', type: 'text' },
-          { name: 'loginType', label: '登录类型', type: 'text' },
-          { name: 'weight', label: '权重', type: 'number' },
-          { name: 'channelDesc', label: '渠道描述', type: 'textarea' }
-        ]
-      });
-    });
-  </script>
+<main id="page-content" class="admin-content" th:fragment="content">
+    <div class="page-card table-card">
+        <div class="card-head">
+            <div class="card-head-text">
+                <h5>渠道管理</h5>
+                <div class="text-muted small">权重越大越优先派发任务。</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
+            <form class="filter-form" data-filter-form autocomplete="off">
+                <input type="search" class="form-control form-control-sm" name="channelName" data-filter-field="channelName" placeholder="渠道名称">
+                <input type="search" class="form-control form-control-sm" name="channelUrl" data-filter-field="channelUrl" placeholder="渠道地址">
+                <input type="search" class="form-control form-control-sm" name="loginType" data-filter-field="loginType" placeholder="登录方式">
+                <input type="number" class="form-control form-control-sm" name="weight" data-filter-field="weight" placeholder="权重">
+                <button type="submit" class="btn btn-sm btn-primary">查询</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
+            </form>
+        </div>
+        <div class="table-wrap">
+            <table class="table table-hover align-middle w-100"
+                   data-dt data-dt-url="/admin/api/dt/channels" data-dt-order="4,desc"
+                   data-crud-resource="/admin/api/channels">
+                <thead>
+                <tr>
+                    <th data-field="id" data-width="70px">ID</th>
+                    <th data-field="channelName">渠道名称</th>
+                    <th data-field="channelUrl" data-render="link">渠道地址</th>
+                    <th data-field="loginType" data-render="badge" data-width="110px">登录方式</th>
+                    <th data-field="weight" data-width="80px">权重</th>
+                    <th data-field="channelDesc" data-render="truncate" data-maxlen="40">描述</th>
+                </tr>
+                </thead>
+            </table>
+        </div>
+    </div>
 </main>
 </body>
 </html>

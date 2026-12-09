@@ -1,0 +1,46 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>首页</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100">
+
+<nav class="bg-white shadow">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex justify-between h-16">
+            <div class="flex">
+                <div class="flex-shrink-0 flex items-center">
+                    <span class="font-bold text-xl text-indigo-600">MyApp</span>
+                </div>
+            </div>
+            <div class="flex items-center">
+                    <span class="text-gray-700 mr-4">
+                        欢迎, <span sec:authentication="name" class="font-semibold">User</span>
+                        (角色: <span sec:authentication="principal.authorities">Roles</span>)
+                    </span>
+                <form th:action="@{/logout}" method="post">
+                    <button type="submit" class="text-sm text-red-600 hover:text-red-800 font-medium">
+                        退出登录
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<main class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+    <div class="px-4 py-6 sm:px-0">
+        <div class="border-4 border-dashed border-gray-200 rounded-lg h-96 flex items-center justify-center">
+            <h1 class="text-2xl font-semibold text-gray-600">
+                恭喜！您已成功登录并访问受保护资源。
+            </h1>
+        </div>
+    </div>
+</main>
+
+</body>
+</html>

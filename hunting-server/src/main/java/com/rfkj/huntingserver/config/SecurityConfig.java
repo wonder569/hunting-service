@@ -1,75 +1,28 @@
 package com.rfkj.huntingserver.config;
 
+
 import com.rfkj.huntingserver.repo.UserRepo;
-import com.rfkj.huntingserver.service.JwtTokenService;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.NoOpPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.web.AuthenticationEntryPoint;
-import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.ObjectMapper;
-
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.Map;
 
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
-    @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http,
-                                            UserDetailsService userDetailsService,
-                                            JwtTokenService tokenService,
-                                            ObjectMapper objectMapper) throws Exception {
-        // 后台页面未登录时跳转登录页；REST 接口未登录时返回 JSON 401。
-        AuthenticationEntryPoint loginEntryPoint = new LoginUrlAuthenticationEntryPoint("/admin/login");
-        AuthenticationEntryPoint authenticationEntryPoint = (request, response, exception) -> {
-            if (isAdminPageRequest(request)) {
-                loginEntryPoint.commence(request, response, exception);
-                return;
-            }
-            writeJson(response, HttpStatus.UNAUTHORIZED, Map.of("message", "请先登录"), objectMapper);
-        };
-        BearerAuthenticationFilter bearerFilter =
-                new BearerAuthenticationFilter(tokenService, userDetailsService, authenticationEntryPoint);
 
-        return http
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/login"))
-                .formLogin(form -> form
-                        .loginPage("/admin/login")
-                        .loginProcessingUrl("/admin/login")
-                        .defaultSuccessUrl("/admin/dashboard")
-                        .failureUrl("/admin/login?error")
-                        .permitAll())
-                .httpBasic(basic -> basic.disable())
-                .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers(
-                                "/", "/login", "/error", "/admin/login",
-                                "/admin/assets/**", "/admin/css/**", "/admin/js/**").permitAll()
-                        .requestMatchers("/admin/**").authenticated()
-                        .anyRequest().authenticated())
-                .exceptionHandling(exception -> exception
-                        .authenticationEntryPoint(authenticationEntryPoint))
-                .logout(logout -> logout
-                        .logoutUrl("/logout")
-                        .logoutSuccessHandler((request, response, authentication) ->
-                                writeJson(response, HttpStatus.OK, Map.of("message", "退出成功"), objectMapper)))
-                .addFilterBefore(bearerFilter, UsernamePasswordAuthenticationFilter.class)
-                .build();
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return NoOpPasswordEncoder.getInstance();
     }
 
     @Bean
@@ -92,34 +45,40 @@ public class SecurityConfig {
     }
 
     @Bean
-    PasswordEncoder passwordEncoder() {
-        return NoOpPasswordEncoder.getInstance();
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                                   AjaxAuthenticationEntryPoint authenticationEntryPoint,
+                                                   LoginSuccessHandler loginSuccessHandler) throws Exception {
+        http
+                // 未认证：页面请求跳登录页，局部刷新/AJAX 返回 401
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(authenticationEntryPoint))
+                // 授权配置
+                .authorizeHttpRequests(auth -> auth
+                        // 放行登录页面、静态资源、错误页面
+                        .requestMatchers("/login", "/css/**", "/js/**", "/images/**", "/img/**",
+                                "/DataTables-3.1.6/**", "/*.css", "/*.js", "/favicon.ico", "/error").permitAll()
+                        // 其他所有请求都需要认证
+                        .anyRequest().authenticated()
+                )
+                // 表单登录配置
+                .formLogin(form -> form
+                        .loginPage("/login") // 自定义登录页路径
+                        .loginProcessingUrl("/doLogin") // 登录表单提交的处理URL (默认是 /login)
+                        .failureUrl("/login?error") // 登录失败后跳转的页面
+                        // 登录成功：优先回 redirect 参数，其次 saved request，最后 /admin/dashboard
+                        // 注意不要再调用 defaultSuccessUrl，否则会覆盖该 successHandler
+                        .successHandler(loginSuccessHandler)
+                        .usernameParameter("username") // 表单中用户名字段的名称
+                        .passwordParameter("password") // 表单中密码字段的名称
+                        .permitAll() // 允许所有用户访问登录相关接口
+                )
+                // 登出配置
+                .logout(logout -> logout
+                        .logoutUrl("/logout")
+                        .logoutSuccessUrl("/login?logout")
+                        .permitAll()
+                );
+
+        return http.build();
     }
 
-    /**
-     * 判断请求是否来自中后台页面（/admin/** 的 Thymeleaf 视图）。
-     * 页面请求未登录时应跳转到登录页；其余 REST 接口返回 JSON 401。
-     */
-    private static boolean isAdminPageRequest(HttpServletRequest request) {
-        String path = request.getRequestURI();
-        String contextPath = request.getContextPath();
-        if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) {
-            path = path.substring(contextPath.length());
-        }
-        return path.startsWith("/admin/") && !path.startsWith("/admin/login");
-    }
-
-    private static void writeJson(jakarta.servlet.http.HttpServletResponse response,
-                                  HttpStatus status,
-                                  Object body,
-                                  ObjectMapper objectMapper) throws IOException {
-        try {
-            response.setStatus(status.value());
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            objectMapper.writeValue(response.getOutputStream(), body);
-        } catch (JacksonException exception) {
-            throw new IOException("Could not serialize security response", exception);
-        }
-    }
 }
