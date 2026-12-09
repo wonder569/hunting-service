@@ -6,48 +6,22 @@
   <title>登录 - 猎头服务管理后台</title>
   <link rel="stylesheet" th:href="@{/admin/assets/bootstrap.min.css}"/>
   <link rel="stylesheet" th:href="@{/admin/css/admin.css}"/>
-  <script th:inline="javascript">window.__CTX__ = /*[[@{/}]]*/ '/';</script>
 </head>
 <body class="login-page">
   <div class="login-card">
     <h3>猎头服务管理后台</h3>
-    <form id="login-form">
+    <form id="login-form" method="post" th:action="@{/admin/login}">
+      <div class="alert alert-danger" role="alert" th:if="${param.error}">用户名或密码错误</div>
       <div class="mb-3">
-        <input type="text" class="form-control form-control-lg" id="username" placeholder="用户名" autocomplete="username"/>
+        <input type="text" class="form-control form-control-lg" id="username" name="username" placeholder="用户名" autocomplete="username" required/>
       </div>
       <div class="mb-3">
-        <input type="password" class="form-control form-control-lg" id="password" placeholder="密码" autocomplete="current-password"/>
+        <input type="password" class="form-control form-control-lg" id="password" name="password" placeholder="密码" autocomplete="current-password" required/>
       </div>
+      <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}"/>
       <button type="submit" class="btn btn-primary btn-lg w-100" id="btn-login">登 录</button>
     </form>
     <div class="tip">账号由 t_user 表维护</div>
   </div>
-
-  <script th:src="@{/admin/assets/jquery.min.js}"></script>
-  <script th:src="@{/admin/js/common.js}"></script>
-  <script>
-    $(function () {
-      var redirect = new URLSearchParams(location.search).get('redirect');
-      if (Admin.getToken()) { location.href = redirect || Admin.adminUrl('dashboard'); return; }
-      $('#login-form').on('submit', function (e) {
-        e.preventDefault();
-        var u = $('#username').val(), p = $('#password').val();
-        if (!u || !p) { Admin.toast('请输入用户名和密码', 'warning'); return; }
-        $('#btn-login').prop('disabled', true).text('登录中...');
-        Admin.ajax({ url: Admin.apiUrl('login'), method: 'POST', data: { username: u, password: p } })
-          .done(function (res) {
-            Admin.setToken(res.accessToken);
-            Admin.setUser(res.username || u);
-            Admin.toast('登录成功');
-            location.href = redirect || Admin.adminUrl('dashboard');
-          })
-          .fail(function (xhr) {
-            var msg = (xhr.responseJSON && xhr.responseJSON.message) || '登录失败';
-            Admin.toast(msg, 'danger');
-          })
-          .always(function () { $('#btn-login').prop('disabled', false).text('登 录'); });
-      });
-    });
-  </script>
 </body>
 </html>

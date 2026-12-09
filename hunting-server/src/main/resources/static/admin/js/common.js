@@ -22,11 +22,15 @@ var Admin = (function () {
   function ajax(opts) {
     var headers = opts.headers || {};
     headers['Content-Type'] = 'application/json';
-    var t = getToken();
-    if (t) headers['Authorization'] = 'Bearer ' + t;
+    var method = opts.method || 'GET';
+    if (!/^(GET|HEAD|TRACE|OPTIONS)$/i.test(method)) {
+      var csrfToken = document.querySelector('meta[name="_csrf"]');
+      var csrfHeader = document.querySelector('meta[name="_csrf_header"]');
+      if (csrfToken && csrfHeader) headers[csrfHeader.content] = csrfToken.content;
+    }
     return $.ajax({
       url: opts.url,
-      method: opts.method || 'GET',
+      method: method,
       headers: headers,
       data: opts.data !== undefined ? JSON.stringify(opts.data) : undefined,
       dataType: 'json'
@@ -83,7 +87,11 @@ var Admin = (function () {
     return true;
   }
 
-  function logout() { clearAuth(); location.href = adminUrl('login'); }
+  function logout() {
+    clearAuth();
+    ajax({ url: apiUrl('logout'), method: 'POST' })
+      .always(function () { location.href = adminUrl('login'); });
+  }
 
   return {
     getToken: getToken, setToken: setToken, getUser: getUser, setUser: setUser, clearAuth: clearAuth,

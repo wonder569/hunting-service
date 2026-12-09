@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('任务管理', ~{::main})}">
+<body>
+<main>
+  <div id="crud-root"></div>
+  <script th:inline="javascript">
+    $(function () {
+      Crud.init({
+        resource: 'tasks',
+        keywordPlaceholder: '任务ID / 类型 / 状态',
+        columns: [
+          { field: 'id', title: 'ID', width: '70px' },
+          { field: 'taskId', title: '任务ID' },
+          { field: 'traceId', title: 'TraceID' },
+          { field: 'taskType', title: '类型', width: '120px' },
+          { field: 'taskStatus', title: '状态', width: '110px', type: 'badge' },
+          { field: 'targetCount', title: '目标数', width: '90px' },
+          { field: 'foundCount', title: '已找到', width: '90px' },
+          { field: 'uploadedCount', title: '已上传', width: '90px' }
+        ],
+        formFields: [
+          { name: 'taskId', label: '任务ID', type: 'text' },
+          { name: 'traceId', label: 'TraceID', type: 'text' },
+          { name: 'idempotencyKey', label: '幂等键', type: 'text' },
+          { name: 'taskType', label: '任务类型', type: 'text' },
+          { name: 'taskStatus', label: '任务状态', type: 'select', options: [
+            { label: 'PENDING', value: 'PENDING' }, { label: 'RUNNING', value: 'RUNNING' },
+            { label: 'SUCCESS', value: 'SUCCESS' }, { label: 'FAILED', value: 'FAILED' },
+            { label: 'CANCELLED', value: 'CANCELLED' }
+          ]},
+          { name: 'targetCount', label: '目标数量', type: 'number' },
+          { name: 'foundCount', label: '已找到数量', type: 'number' },
+          { name: 'uploadedCount', label: '已上传数量', type: 'number' },
+          { name: 'paramsPayload', label: '任务参数', type: 'textarea' },
+          { name: 'resultPayload', label: '任务结果', type: 'textarea' }
+        ]
+      });
+    });
+  </script>
+</main>
+</body>
+</html>

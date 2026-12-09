@@ -1,7 +1,5 @@
 server:
   port: 18080
-  servlet:
-    context-path: /api
 
 spring:
   application:
@@ -45,7 +43,7 @@ app:
   hunting-platform-url: "http://127.0.0.1:8088"
   hunting-platform-token: "hunting-platform-token-12345678"
   rocketmq:
-    endpoints: "127.0.0.1:8081"
+    endpoints: "193.112.24.251:8081"
     topic: "talent-hunting"
     consumer-group: "server-agent-hunting"
     request-timeout-seconds: "10"

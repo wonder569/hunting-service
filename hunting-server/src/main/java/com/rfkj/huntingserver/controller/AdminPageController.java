@@ -7,8 +7,7 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 /**
- * 中后台管理面板页面控制器（返回 Thymeleaf 视图）。
- * 页面本身公开访问，数据通过前端 Bearer Token 调用 /api/** 接口获取。
+ * 中后台管理面板页面控制器（返回由 Spring Security 会话保护的 Thymeleaf 视图）。
  */
 @Controller
 @RequestMapping("/admin")

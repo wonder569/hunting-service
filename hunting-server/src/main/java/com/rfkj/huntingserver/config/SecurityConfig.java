@@ -2,12 +2,12 @@ package com.rfkj.huntingserver.config;
 
 import com.rfkj.huntingserver.repo.UserRepo;
 import com.rfkj.huntingserver.service.JwtTokenService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -17,6 +17,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.NoOpPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import tools.jackson.core.JacksonException;
@@ -34,21 +35,35 @@ public class SecurityConfig {
                                             UserDetailsService userDetailsService,
                                             JwtTokenService tokenService,
                                             ObjectMapper objectMapper) throws Exception {
-        AuthenticationEntryPoint authenticationEntryPoint = (request, response, exception) ->
-                writeJson(response, HttpStatus.UNAUTHORIZED, Map.of("message", "请先登录"), objectMapper);
+        // 后台页面未登录时跳转登录页；REST 接口未登录时返回 JSON 401。
+        AuthenticationEntryPoint loginEntryPoint = new LoginUrlAuthenticationEntryPoint("/admin/login");
+        AuthenticationEntryPoint authenticationEntryPoint = (request, response, exception) -> {
+            if (isAdminPageRequest(request)) {
+                loginEntryPoint.commence(request, response, exception);
+                return;
+            }
+            writeJson(response, HttpStatus.UNAUTHORIZED, Map.of("message", "请先登录"), objectMapper);
+        };
         BearerAuthenticationFilter bearerFilter =
                 new BearerAuthenticationFilter(tokenService, userDetailsService, authenticationEntryPoint);
 
         return http
-                .csrf(csrf -> csrf.disable())
-                .formLogin(form -> form.disable())
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/login"))
+                .formLogin(form -> form
+                        .loginPage("/admin/login")
+                        .loginProcessingUrl("/admin/login")
+                        .defaultSuccessUrl("/admin/dashboard")
+                        .failureUrl("/admin/login?error")
+                        .permitAll())
                 .httpBasic(basic -> basic.disable())
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/login", "/error").permitAll()
-                        // 中后台管理面板页面与静态资源公开访问，业务接口仍需 Bearer Token
-                        .requestMatchers("/admin/**").permitAll()
+                        .requestMatchers(
+                                "/", "/login", "/error", "/admin/login",
+                                "/admin/assets/**", "/admin/css/**", "/admin/js/**").permitAll()
+                        .requestMatchers("/admin/**").authenticated()
                         .anyRequest().authenticated())
-                .exceptionHandling(exception -> exception.authenticationEntryPoint(authenticationEntryPoint))
+                .exceptionHandling(exception -> exception
+                        .authenticationEntryPoint(authenticationEntryPoint))
                 .logout(logout -> logout
                         .logoutUrl("/logout")
                         .logoutSuccessHandler((request, response, authentication) ->

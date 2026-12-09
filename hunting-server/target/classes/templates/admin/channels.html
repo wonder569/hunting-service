@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('渠道管理', ~{::main})}">
+<body>
+<main>
+  <div id="crud-root"></div>
+  <script th:inline="javascript">
+    $(function () {
+      Crud.init({
+        resource: 'channels',
+        keywordPlaceholder: '渠道名称 / URL / 登录类型',
+        columns: [
+          { field: 'id', title: 'ID', width: '70px' },
+          { field: 'channelName', title: '渠道名称' },
+          { field: 'channelUrl', title: '渠道URL' },
+          { field: 'loginType', title: '登录类型', width: '120px' },
+          { field: 'weight', title: '权重', width: '90px' },
+          { field: 'channelDesc', title: '描述' }
+        ],
+        formFields: [
+          { name: 'channelName', label: '渠道名称', type: 'text' },
+          { name: 'channelUrl', label: '渠道URL', type: 'text' },
+          { name: 'loginType', label: '登录类型', type: 'text' },
+          { name: 'weight', label: '权重', type: 'number' },
+          { name: 'channelDesc', label: '渠道描述', type: 'textarea' }
+        ]
+      });
+    });
+  </script>
+</main>
+</body>
+</html>

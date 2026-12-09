@@ -6,6 +6,8 @@
   <title th:text="${title} + ' - 猎头服务管理后台'">管理后台</title>
   <link rel="stylesheet" th:href="@{/admin/assets/bootstrap.min.css}"/>
   <link rel="stylesheet" th:href="@{/admin/css/admin.css}"/>
+  <meta name="_csrf" th:content="${_csrf.token}"/>
+  <meta name="_csrf_header" th:content="${_csrf.headerName}"/>
   <!-- 注入 context-path 供前端 JS 拼接 API 地址 -->
   <script th:inline="javascript">
     window.__CTX__ = /*[[@{/}]]*/ '/';
@@ -26,7 +28,6 @@
 <script th:src="@{/admin/js/crud.js}"></script>
 <script>
   $(function () {
-    if (!Admin.requireLogin()) return;
     $('#current-user').text(Admin.getUser() || '管理员');
   });
 </script>

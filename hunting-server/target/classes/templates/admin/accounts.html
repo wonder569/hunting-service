@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout/base :: base('账号管理', ~{::main})}">
+<body>
+<main>
+  <div id="crud-root"></div>
+  <script th:inline="javascript">
+    $(function () {
+      Crud.init({
+        resource: 'accounts',
+        keywordPlaceholder: '账号 / 持有人 / 描述',
+        columns: [
+          { field: 'id', title: 'ID', width: '70px' },
+          { field: 'accountNumber', title: '账号' },
+          { field: 'accountUsername', title: '持有人' },
+          { field: 'accountDesc', title: '描述' },
+          { field: 'chatProps', title: '聊天道具', width: '100px' },
+          { field: 'relateChannel', title: '关联渠道', width: '100px' },
+          { field: 'relateEdgeNode', title: '关联节点', width: '100px' }
+        ],
+        formFields: [
+          { name: 'accountNumber', label: '账号', type: 'text' },
+          { name: 'accountPassword', label: '账号密码', type: 'password' },
+          { name: 'accountUsername', label: '账号持有人', type: 'text' },
+          { name: 'accountDesc', label: '账号描述', type: 'text' },
+          { name: 'chatProps', label: '聊天道具数量', type: 'number' },
+          { name: 'relateChannel', label: '关联渠道ID', type: 'number' },
+          { name: 'relateEdgeNode', label: '关联节点ID', type: 'number' }
+        ]
+      });
+    });
+  </script>
+</main>
+</body>
+</html>
