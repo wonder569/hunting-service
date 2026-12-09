@@ -25,11 +25,16 @@
 <script th:inline="javascript">
     window.__CTX__ = /*[[@{/}]]*/ '/';
 </script>
-<script th:src="@{/jquery.min.js}"></script>
+<script type="importmap" th:inline="javascript">
+    {
+        "imports": {
+            "jquery": /*[[@{/jquery.module.min.js}]]*/ '/jquery.module.min.js',
+            "datatables.net": /*[[@{/DataTables-3.1.6/js/dataTables.mjs}]]*/ '/DataTables-3.1.6/js/dataTables.mjs',
+            "datatables.net-bs5": /*[[@{/DataTables-3.1.6/js/dataTables.bootstrap5.mjs}]]*/ '/DataTables-3.1.6/js/dataTables.bootstrap5.mjs'
+        }
+    }
+</script>
 <script th:src="@{/bootstrap.bundle.min.js}"></script>
-<script th:src="@{/DataTables-3.1.6/js/dataTables.min.js}"></script>
-<script th:src="@{/DataTables-3.1.6/js/dataTables.bootstrap5.min.js}"></script>
-<script th:src="@{/js/modal.js}"></script>
-<script th:src="@{/js/admin.js}"></script>
+<script type="module" th:src="@{/js/main.js}"></script>
 </body>
 </html>

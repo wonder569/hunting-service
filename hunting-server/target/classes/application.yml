@@ -1,5 +1,10 @@
 server:
   port: 18080
+  tomcat:
+    # jQuery 4 的 $.param 改用 URLSearchParams 序列化，DataTables 的
+    # columns[0][data]、order[0][column] 等方括号不再转义；
+    # Tomcat 默认拒绝查询串中的 [ ]，这里放行。
+    relaxed-query-chars: "[,]"
 
 spring:
   application:
