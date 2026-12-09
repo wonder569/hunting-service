@@ -37,6 +37,9 @@
     <!-- action 指向 SecurityConfig 中配置的 loginProcessingUrl -->
     <form th:action="@{/doLogin}" method="post" class="space-y-6">
 
+        <!-- Spring Security CSRF（默认开启，登录也必须携带） -->
+        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+
         <!-- 登录后回跳地址：由 401 全局拦截带上，仅接受站内相对路径 -->
         <input type="hidden" name="redirect" th:value="${param.redirect != null ? param.redirect[0] : ''}">
 
