@@ -96,6 +96,19 @@ public class SecurityConfig {
         return NoOpPasswordEncoder.getInstance();
     }
 
+    /**
+     * 判断请求是否来自中后台页面（/admin/** 的 Thymeleaf 视图）。
+     * 页面请求未登录时应跳转到登录页；其余 REST 接口返回 JSON 401。
+     */
+    private static boolean isAdminPageRequest(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) {
+            path = path.substring(contextPath.length());
+        }
+        return path.startsWith("/admin/") && !path.startsWith("/admin/login");
+    }
+
     private static void writeJson(jakarta.servlet.http.HttpServletResponse response,
                                   HttpStatus status,
                                   Object body,
