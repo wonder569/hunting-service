@@ -64,6 +64,12 @@ public class AdminController {
         return page(model, "candidates", "候选人", "admin/candidates", partial);
     }
 
+    @GetMapping("/groovy-scripts")
+    public String groovyScripts(Model model,
+                                @RequestHeader(value = "X-Partial", required = false) String partial) {
+        return page(model, "groovy-scripts", "Groovy 脚本", "admin/groovy-scripts", partial);
+    }
+
     private String page(Model model, String menu, String title, String template, String partial) {
         model.addAttribute("activeMenu", menu);
         model.addAttribute("pageTitle", title);

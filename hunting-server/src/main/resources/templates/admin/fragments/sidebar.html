@@ -16,6 +16,8 @@
            th:href="@{/admin/edge-nodes}" data-partial data-menu="edge-nodes">边缘节点</a>
         <a class="nav-link" th:classappend="${activeMenu == 'users'} ? 'active' : ''"
            th:href="@{/admin/users}" data-partial data-menu="users">用户管理</a>
+        <a class="nav-link" th:classappend="${activeMenu == 'groovy-scripts'} ? 'active' : ''"
+           th:href="@{/admin/groovy-scripts}" data-partial data-menu="groovy-scripts">Groovy 脚本</a>
     </nav>
     <div class="sidebar-footer">
         <span>Thymeleaf + jQuery DataTables</span>

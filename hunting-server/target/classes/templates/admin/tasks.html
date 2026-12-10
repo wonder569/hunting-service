@@ -8,10 +8,6 @@
 <main id="page-content" class="admin-content" th:fragment="content">
     <div class="page-card table-card">
         <div class="card-head">
-            <div class="card-head-text">
-                <h5>任务管理</h5>
-                <div class="text-muted small">进度按「已找到 / 目标数」计算，完整参数与结果在弹窗中编辑。</div>
-            </div>
             <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
             <form class="filter-form" data-filter-form autocomplete="off">
                 <input type="search" class="form-control form-control-sm" name="taskId" data-filter-field="taskId" placeholder="任务ID">
@@ -28,7 +24,6 @@
                    data-crud-resource="/admin/api/tasks">
                 <thead>
                 <tr>
-                    <th data-field="id" data-width="70px">ID</th>
                     <th data-field="taskId">任务ID</th>
                     <th data-field="taskType" data-width="90px">类型</th>
                     <th data-field="taskStatus" data-dt-render="badge" data-width="110px">状态</th>

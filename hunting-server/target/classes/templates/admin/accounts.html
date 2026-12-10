@@ -8,10 +8,6 @@
 <main id="page-content" class="admin-content" th:fragment="content">
     <div class="page-card table-card">
         <div class="card-head">
-            <div class="card-head-text">
-                <h5>账号管理</h5>
-                <div class="text-muted small">账号密码不在列表下发；渠道与节点在弹窗中下拉选择。</div>
-            </div>
             <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
             <form class="filter-form" data-filter-form autocomplete="off">
                 <input type="search" class="form-control form-control-sm" name="accountNumber" data-filter-field="accountNumber" placeholder="账号">
@@ -28,7 +24,6 @@
                    data-crud-resource="/admin/api/accounts">
                 <thead>
                 <tr>
-                    <th data-field="id" data-width="70px">ID</th>
                     <th data-field="accountNumber">账号</th>
                     <th data-field="accountUsername">持有人</th>
                     <th data-field="relateChannelName" data-orderable="false">关联渠道</th>

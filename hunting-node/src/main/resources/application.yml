@@ -1,0 +1,38 @@
+server:
+  address: 127.0.0.1
+  port: 9011
+
+spring:
+  application:
+    name: mcp-server
+  ai:
+    mcp:
+      server:
+        name: mcp-server
+        version: 0.0.1
+        type: SYNC
+        protocol: STREAMABLE
+        instructions: "A sample MCP server exposing a greeting tool."
+        streamable-http:
+          mcp-endpoint: /mcp
+
+hunting:
+  tools:
+    dir: groovy-tools
+    # 本地文件监听：默认关闭，检测层以 Webhook 为主
+    watch:
+      enabled: false
+    webhook:
+      enabled: true
+      path: /internal/tools/webhook
+      # 请求头 X-Webhook-Token 必须匹配；生产建议用环境变量覆盖
+      token: ${GROOVY_TOOLS_WEBHOOK_TOKEN:change-me}
+    # 被动校验兜底：定时重扫脚本指纹，防止 Webhook 丢失
+    poll:
+      enabled: true
+      interval-ms: 30000
+
+browser:
+  profile-root: ${user.home}/.hunting
+  default-browser: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+  default-args: ["--no-first-run","--no-default-browser-check"]

@@ -8,10 +8,6 @@
 <main id="page-content" class="admin-content" th:fragment="content">
     <div class="page-card table-card">
         <div class="card-head">
-            <div class="card-head-text">
-                <h5>渠道管理</h5>
-                <div class="text-muted small">权重越大越优先派发任务。</div>
-            </div>
             <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
             <form class="filter-form" data-filter-form autocomplete="off">
                 <input type="search" class="form-control form-control-sm" name="channelName" data-filter-field="channelName" placeholder="渠道名称">
@@ -24,11 +20,10 @@
         </div>
         <div class="table-wrap">
             <table class="table table-hover align-middle w-100"
-                   data-dt data-dt-url="/admin/api/dt/channels" data-dt-order="4,desc"
+                   data-dt data-dt-url="/admin/api/dt/channels" data-dt-order="3,desc"
                    data-crud-resource="/admin/api/channels">
                 <thead>
                 <tr>
-                    <th data-field="id" data-width="70px">ID</th>
                     <th data-field="channelName">渠道名称</th>
                     <th data-field="channelUrl" data-dt-render="link">渠道地址</th>
                     <th data-field="loginType" data-dt-render="badge" data-width="110px">登录方式</th>

@@ -14,6 +14,7 @@ import { setActiveMenu, initNav } from './nav.js';
 import { initTables, initFilterForms } from './table/datatable.js';
 import { initCrudActions } from './crud/form.js';
 import { initUserToggle } from './crud/user-toggle.js';
+import { initGroovyScriptContent } from './crud/groovy-script-content.js';
 
 window.jQuery = window.$ = $;
 
@@ -23,6 +24,7 @@ initHttp();
 initFilterForms();
 initCrudActions();
 initUserToggle();
+initGroovyScriptContent();
 initNav();
 
 $(function () {

@@ -24,6 +24,10 @@ export function buildColumn($th) {
         orderable: $th.attr('data-orderable') !== 'false',
         searchable: $th.attr('data-searchable') !== 'false'
     };
+    const className = $th.attr('class');
+    if (className) {
+        column.className = className;
+    }
     const width = $th.attr('data-width');
     if (width) {
         column.width = width;

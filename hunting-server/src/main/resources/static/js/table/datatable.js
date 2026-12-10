@@ -4,6 +4,30 @@ import { escapeHtml } from '../core/html.js';
 import { handleError } from '../core/http.js';
 import { buildColumn, parseOrder, LANGUAGE } from './columns.js';
 
+/**
+ * 将 DataTables 的工具栏与分页移出滚动区域。
+ * 卡片头部、工具栏、分页固定，只有表格区域随可用高度伸缩。
+ */
+function arrangeTableLayout($table) {
+    const $card = $table.closest('.page-card.table-card');
+    const $wrap = $table.closest('.table-wrap');
+    const $container = $table.closest('.dt-container');
+    if (!$card.length || !$wrap.length || !$container.length) {
+        return;
+    }
+
+    $card.addClass('table-card-adaptive');
+    // Bootstrap5 集成会替换 DataTables 默认行类名，按实际功能块识别而非固定 class
+    $container.children().each(function () {
+        const $row = $(this);
+        if ($row.find('.dt-length, .dt-search').length) {
+            $row.removeClass('mt-2').addClass('dt-bar-top').insertBefore($wrap);
+        } else if ($row.find('.dt-info, .dt-paging').length) {
+            $row.removeClass('mt-2').addClass('dt-bar-bottom').insertAfter($wrap);
+        }
+    });
+}
+
 function initTable(table) {
     const $table = $(table);
     if ($table.attr('data-dt-ready') === '1') {
@@ -14,17 +38,26 @@ function initTable(table) {
         return;
     }
     const crudResource = $table.attr('data-crud-resource');
+    let actionsAdded = false;
     if (crudResource && $table.find('thead th[data-dt-render="actions"]').length === 0) {
         // 计算列：data 设为 null，由 renderer 用整行数据生成操作按钮。
         // 注意属性必须避开 DataTables 内置列选项名（data-render 会被它当成 columns.render）。
-        $table.find('thead tr').append('<th data-dt-render="actions"'
+        $table.find('thead tr').prepend('<th class="col-actions" data-dt-render="actions"'
             + ' data-orderable="false" data-searchable="false"'
             + ' data-resource="' + escapeHtml(crudResource) + '" data-width="190px">操作</th>');
+        actionsAdded = true;
     }
     const columns = [];
     $table.find('thead th').each(function () {
         columns.push(buildColumn($(this)));
     });
+    const order = parseOrder($table.attr('data-dt-order'));
+    if (actionsAdded) {
+        // 操作列插到最左侧，原 data-dt-order 索引整体右移一位
+        order.forEach(function (item) {
+            item[0] += 1;
+        });
+    }
     const api = $table.DataTable({
         serverSide: true,
         processing: true,
@@ -32,7 +65,7 @@ function initTable(table) {
         searchDelay: 400,
         pageLength: 10,
         lengthMenu: [10, 25, 50, 100],
-        order: parseOrder($table.attr('data-dt-order')),
+        order: order,
         ajax: {
             url: url($table.attr('data-dt-url')),
             type: 'GET',
@@ -57,6 +90,7 @@ function initTable(table) {
         },
         language: LANGUAGE
     });
+    arrangeTableLayout($table);
     $table.attr('data-dt-ready', '1').data('dtApi', api);
 }
 

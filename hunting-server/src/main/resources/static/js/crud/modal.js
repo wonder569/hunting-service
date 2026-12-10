@@ -1,5 +1,6 @@
 import $ from 'jquery';
 import { escapeHtml } from '../core/html.js';
+import { initCodeEditors } from './code-editor.js';
 
 /**
  * 基于 jQuery + Bootstrap 5 的通用弹窗组件。
@@ -9,7 +10,7 @@ import { escapeHtml } from '../core/html.js';
  *
  * fields 支持：
  *   { name, label, type, value, required, placeholder, help, options, rows, col, min, max, step }
- *   type: text / email / password / number / url / textarea / select / checkbox / hidden / datetime-local
+ *   type: text / email / password / number / url / textarea / code / select / checkbox / hidden / datetime-local
  *
  * onSubmit / onConfirm 可返回 jqXHR 或任意 thenable；组件负责提交态、错误展示与成功关闭。
  */
@@ -51,6 +52,13 @@ function fieldHtml(field, prefix) {
         html += '<textarea class="form-control" id="' + escapeHtml(id) + '" name="' + escapeHtml(name)
             + '" rows="' + (field.rows || 4) + '"' + required
             + ' placeholder="' + escapeHtml(field.placeholder || '') + '">' + escapeHtml(value) + '</textarea>';
+    } else if (type === 'code') {
+        html += '<div class="code-editor" data-code-editor>'
+            + '<textarea class="code-editor-input" id="' + escapeHtml(id) + '" name="' + escapeHtml(name)
+            + '" rows="' + (field.rows || 14) + '"' + required
+            + ' spellcheck="false" autocapitalize="off" autocomplete="off"'
+            + ' placeholder="' + escapeHtml(field.placeholder || '') + '">'
+            + escapeHtml(value) + '</textarea></div>';
     } else if (type === 'select') {
         html += '<select class="form-select" id="' + escapeHtml(id) + '" name="' + escapeHtml(name) + '"'
             + required + '>' + optionsHtml(field, value) + '</select>';
@@ -93,8 +101,12 @@ function collectValues($form, fields) {
             return;
         }
         const type = field.type || 'text';
-        const raw = String($el.val() == null ? '' : $el.val()).trim();
-        if (type === 'checkbox') {
+        const rawValue = String($el.val() == null ? '' : $el.val());
+        const raw = rawValue.trim();
+        if (type === 'code') {
+            // 代码正文保留原始缩进与换行
+            values[field.name] = rawValue;
+        } else if (type === 'checkbox') {
             values[field.name] = $el.prop('checked');
         } else if (type === 'number') {
             values[field.name] = raw === '' ? null : Number(raw);
@@ -152,6 +164,7 @@ function build(options, bodyHtml) {
 
     $modal.find('.modal-title').text(options.title || '提示');
     $('body').append($modal);
+    initCodeEditors($modal);
 
     const instance = window.bootstrap && window.bootstrap.Modal
         ? new window.bootstrap.Modal($modal[0], { backdrop: 'static', keyboard: true })

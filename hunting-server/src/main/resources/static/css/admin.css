@@ -200,9 +200,37 @@ table.data-table td, table.data-table th { vertical-align: middle; }
 .page-card.table-card .table-wrap::-webkit-scrollbar-thumb { background: #dcdfe6; border-radius: 4px; }
 .page-card.table-card .table-wrap::-webkit-scrollbar-track { background: #f5f7fa; }
 
+/* 工具栏/分页移出滚动区后，仅表格主体参与剩余高度分配 */
+.page-card.table-card-adaptive > .dt-bar-top,
+.page-card.table-card-adaptive > .dt-bar-bottom {
+  flex: 0 0 auto; align-items: center;
+  margin: 0;
+}
+.page-card.table-card-adaptive > .dt-bar-top { margin-bottom: 6px; }
+.page-card.table-card-adaptive > .dt-bar-bottom { margin-top: 6px; }
+.page-card.table-card-adaptive > .dt-bar-top > div,
+.page-card.table-card-adaptive > .dt-bar-bottom > div { padding-left: 0; padding-right: 0; }
+.page-card.table-card-adaptive > .dt-bar-top .dt-length select { width: auto; }
+.page-card.table-card-adaptive > .dt-bar-top .dt-search input { width: 220px; }
+.page-card.table-card-adaptive > .table-wrap { flex: 1 1 auto; min-height: 0; }
+
+/* 操作列固定在最左侧，横向滚动时保持可见 */
+.page-card.table-card-adaptive .col-actions { width: 190px; }
+.page-card.table-card-adaptive table.dataTable > thead > tr > th:first-child {
+  position: sticky; left: 0; z-index: 4;
+  box-shadow: 2px 0 5px rgba(0, 0, 0, .06);
+}
+.page-card.table-card-adaptive table.dataTable > tbody > tr > td:first-child {
+  position: sticky; left: 0; z-index: 1;
+  background: #fff; box-shadow: 2px 0 5px rgba(0, 0, 0, .06);
+}
+.page-card.table-card-adaptive table.dataTable > tbody > tr:nth-child(even) > td:first-child { background: #fbfcfe; }
+.page-card.table-card-adaptive table.dataTable > tbody > tr:hover > td:first-child { background: #eef5ff; }
+
 /* ---------- DataTables ---------- */
 .page-card .dt-container { width: 100%; }
 .page-card .dt-container > .row:first-child { margin-bottom: 10px; }
+.page-card.table-card-adaptive .dt-container > .row { margin: 0; }
 .page-card .dt-layout-row { align-items: center; }
 .page-card .dt-layout-cell { padding: 0; }
 .page-card .dt-search label,
@@ -229,6 +257,10 @@ table.data-table td, table.data-table th { vertical-align: middle; }
   color: #909399; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
+/* 首列现在是操作列，不再使用 ID 的等宽样式 */
+.page-card.table-card-adaptive table.dataTable > tbody > tr > td:first-child {
+  color: inherit; font-family: inherit; font-variant-numeric: normal;
+}
 .dt-container .dt-processing { font-size: 13px; color: #409eff; }
 .page-card .dt-container .btn-sm { padding: 2px 8px; }
 
@@ -241,3 +273,39 @@ table.data-table td, table.data-table th { vertical-align: middle; }
 /* DataTables 进度条 */
 .dt-progress { height: 6px; background: #ebeef5; border-radius: 3px; overflow: hidden; margin-bottom: 2px; }
 .dt-progress-bar { height: 100%; background: #409eff; border-radius: 3px; transition: width .3s; }
+
+/* ---------- Groovy 代码编辑器 ---------- */
+.code-editor {
+  display: flex; height: 380px; overflow: hidden;
+  border: 1px solid #dcdfe6; border-radius: 6px; background: #fdfdfe;
+  font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.code-editor:focus-within { border-color: #409eff; }
+.modal-xl .code-editor { height: 520px; }
+.code-editor-gutter {
+  flex: 0 0 46px; padding: 10px 8px 10px 0; overflow: hidden;
+  text-align: right; white-space: pre; color: #9aa4b2; background: #f5f7fa;
+  border-right: 1px solid #e4e7ed; user-select: none;
+}
+.code-editor-body { position: relative; flex: 1; min-width: 0; }
+.code-editor-highlight,
+.code-editor-input {
+  position: absolute; inset: 0; box-sizing: border-box;
+  width: 100%; height: 100%; margin: 0; padding: 10px 12px;
+  border: 0; border-radius: 0; background: transparent;
+  font: inherit; line-height: 1.6; letter-spacing: 0; tab-size: 4;
+  white-space: pre; overflow: auto;
+}
+.code-editor-highlight { pointer-events: none; color: #303133; }
+.code-editor-highlight code { font: inherit; white-space: pre; }
+.code-editor-input {
+  resize: none; outline: none; color: transparent;
+  -webkit-text-fill-color: transparent; caret-color: #303133;
+}
+.code-editor-input::selection { background: rgba(64, 158, 255, .25); }
+.code-editor-input:focus-visible { outline: 2px solid #409eff; outline-offset: -2px; }
+.tok-keyword { color: #8959b6; font-weight: 600; }
+.tok-string { color: #2a9d5b; }
+.tok-comment { color: #98a3b3; font-style: italic; }
+.tok-number { color: #d0822a; }
+.tok-annotation { color: #2d7fd8; }

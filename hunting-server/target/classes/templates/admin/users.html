@@ -8,10 +8,6 @@
 <main id="page-content" class="admin-content" th:fragment="content">
     <div class="page-card table-card">
         <div class="card-head">
-            <div class="card-head-text">
-                <h5>用户管理</h5>
-                <div class="text-muted small">密码不在列表下发；编辑时留空表示不修改密码。</div>
-            </div>
             <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
             <form class="filter-form" data-filter-form autocomplete="off">
                 <input type="search" class="form-control form-control-sm" name="username" data-filter-field="username" placeholder="用户名">
@@ -32,7 +28,6 @@
                    data-crud-resource="/admin/api/users">
                 <thead>
                 <tr>
-                    <th data-field="id" data-width="70px">ID</th>
                     <th data-field="username" data-dt-render="avatar">用户名</th>
                     <th data-field="email">邮箱</th>
                     <th data-field="phone">手机号</th>
