@@ -34,5 +34,13 @@ hunting:
 
 browser:
   profile-root: ${user.home}/.hunting
-  default-browser: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+  default-browser: "${BROWSER_BINARY:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe}"
+  # 优先使用外部配置路径；未配置时从打包资源中提取 ChromeDriver。
+  driver-path: ${CHROMEDRIVER_PATH:}
+  driver-resource: ${CHROMEDRIVER_RESOURCE:classpath:lib/chromedriver.exe}
+  driver-directory: ${CHROMEDRIVER_DIRECTORY:${user.home}/.hunting/drivers}
+  # 开启 WebDriver BiDi websocket 能力（仍需要 ChromeDriver 建立会话）。
+  bidi-enabled: ${BROWSER_BIDI_ENABLED:true}
+  # 默认使用有头模式；服务器环境可通过 BROWSER_HEADLESS=true 切换无头模式。
+  headless: ${BROWSER_HEADLESS:false}
   default-args: ["--no-first-run","--no-default-browser-check"]

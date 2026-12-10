@@ -6,6 +6,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Lob;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -37,8 +38,9 @@ public class GroovyScript {
     // 是否激活
     private String activated;
 
-    // 脚本内容
-    @Column(columnDefinition = "TEXT")
+    // 脚本内容：Groovy 工具可能包含较长的 Selenium 逻辑，使用 LONGTEXT 避免 TEXT/VARCHAR 截断。
+    @Lob
+    @Column(columnDefinition = "LONGTEXT")
     private String scriptContent;
 
 }

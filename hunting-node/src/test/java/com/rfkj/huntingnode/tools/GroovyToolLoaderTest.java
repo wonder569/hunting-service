@@ -37,6 +37,24 @@ class GroovyToolLoaderTest {
     }
 
     @Test
+    void scriptSourceIsDecodedAsUtf8() throws Exception {
+        Path scripts = Files.createTempDirectory("groovy-utf8-test");
+        Files.writeString(scripts.resolve("utf8.groovy"), """
+                return [
+                    name: 'utf8-test',
+                    description: '使用 Selenium 4 搜索百度图片并返回图片地址',
+                    handler: { args -> '中文内容正常' }
+                ]
+                """);
+
+        GroovyScriptEngine engine = GroovyToolLoader.createGroovyScriptEngine(scripts);
+        Map<?, ?> result = (Map<?, ?>) engine.run("utf8.groovy", GroovyToolLoader.createGroovyBinding());
+
+        assertEquals("使用 Selenium 4 搜索百度图片并返回图片地址", result.get("description"));
+        assertEquals("中文内容正常", ((groovy.lang.Closure<?>) result.get("handler")).call(Map.of()));
+    }
+
+    @Test
     void everyScriptGetsABinding() {
         Binding binding = GroovyToolLoader.createGroovyBinding();
 

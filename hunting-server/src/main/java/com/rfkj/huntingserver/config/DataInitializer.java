@@ -6,6 +6,7 @@ import com.rfkj.huntingserver.entity.Channel;
 import com.rfkj.huntingserver.entity.EdgeNode;
 import com.rfkj.huntingserver.entity.GroovyScript;
 import com.rfkj.huntingserver.entity.Task;
+import com.rfkj.huntingserver.event.GroovyScriptChangedEvent;
 import com.rfkj.huntingserver.entity.User;
 import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.CandidateRepo;
@@ -17,7 +18,9 @@ import com.rfkj.huntingserver.repo.UserRepo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -40,8 +43,10 @@ public class DataInitializer implements CommandLineRunner {
     private final TaskRepo taskRepo;
     private final CandidateRepo candidateRepo;
     private final GroovyScriptRepo groovyScriptRepo;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
+    @Transactional
     public void run(String... args) {
         seedAdminUser();
         seedDemoData();
@@ -102,13 +107,28 @@ public class DataInitializer implements CommandLineRunner {
      */
     private void seedGroovyTools() {
         seedGroovyTool("百度关键词搜索", "使用 Selenium 4 打开百度并提取搜索结果标题、链接和摘要",
-                "1.0", baiduSearchScript());
+                "1.1", baiduSearchScript());
         seedGroovyTool("百度图片检索", "使用 Selenium 4 打开百度图片并提取图片地址和标题",
-                "1.0", baiduImageSearchScript());
+                "1.1", baiduImageSearchScript());
     }
 
     private void seedGroovyTool(String title, String description, String version, String content) {
-        if (groovyScriptRepo.existsByTitle(title)) {
+        GroovyScript existing = groovyScriptRepo.findByTitle(title).orElse(null);
+        if (existing != null) {
+            // 仅迁移本程序早期生成的 1.0 示例脚本；管理员自行编辑过的内容不覆盖。
+            if ("1.0".equals(existing.getVersion())
+                    && existing.getScriptContent() != null
+                    && existing.getScriptContent().contains("--headless=new")) {
+                existing.setDescription(description);
+                existing.setVersion(version);
+                existing.setScriptContent(content);
+                existing.setMd5(md5(content));
+                existing = groovyScriptRepo.save(existing);
+                log.info("已迁移 Groovy Selenium 工具到 {}: {}", version, title);
+            }
+            // 即使脚本已经存在，也在每次服务启动时发出同步事件，确保 node 重启/丢失文件后能够恢复。
+            eventPublisher.publishEvent(new GroovyScriptChangedEvent(
+                    GroovyScriptChangedEvent.CHANGE, existing.getId(), existing.getTitle(), existing.getMd5()));
             return;
         }
         GroovyScript script = new GroovyScript();
@@ -118,7 +138,9 @@ public class DataInitializer implements CommandLineRunner {
         script.setActivated("Y");
         script.setScriptContent(content);
         script.setMd5(md5(content));
-        groovyScriptRepo.save(script);
+        GroovyScript saved = groovyScriptRepo.save(script);
+        eventPublisher.publishEvent(new GroovyScriptChangedEvent(
+                GroovyScriptChangedEvent.ADD, saved.getId(), saved.getTitle(), saved.getMd5()));
         log.info("已初始化 Groovy Selenium 工具: {}", title);
     }
 
@@ -155,7 +177,16 @@ public class DataInitializer implements CommandLineRunner {
                         WebDriver driver = null
                         try {
                             ChromeOptions options = new ChromeOptions()
-                            options.addArguments('--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
+                            String browserBinary = System.getProperty('hunting.browser.binary')
+                            if (browserBinary) {
+                                options.setBinary(browserBinary)
+                            }
+                            options.setCapability('webSocketUrl', Boolean.parseBoolean(
+                                    System.getProperty('hunting.selenium.bidi', 'true')))
+                            if (Boolean.parseBoolean(System.getProperty('hunting.browser.headless', 'false'))) {
+                                options.addArguments('--headless=new')
+                            }
+                            options.addArguments('--no-sandbox', '--disable-dev-shm-usage',
                                     '--window-size=1440,1200')
                             driver = new ChromeDriver(options)
                             String url = 'https://www.baidu.com/s?wd=' +
@@ -222,7 +253,16 @@ public class DataInitializer implements CommandLineRunner {
                         WebDriver driver = null
                         try {
                             ChromeOptions options = new ChromeOptions()
-                            options.addArguments('--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
+                            String browserBinary = System.getProperty('hunting.browser.binary')
+                            if (browserBinary) {
+                                options.setBinary(browserBinary)
+                            }
+                            options.setCapability('webSocketUrl', Boolean.parseBoolean(
+                                    System.getProperty('hunting.selenium.bidi', 'true')))
+                            if (Boolean.parseBoolean(System.getProperty('hunting.browser.headless', 'false'))) {
+                                options.addArguments('--headless=new')
+                            }
+                            options.addArguments('--no-sandbox', '--disable-dev-shm-usage',
                                     '--window-size=1440,1200')
                             driver = new ChromeDriver(options)
                             String url = 'https://image.baidu.com/search/index?tn=baiduimage&word=' +

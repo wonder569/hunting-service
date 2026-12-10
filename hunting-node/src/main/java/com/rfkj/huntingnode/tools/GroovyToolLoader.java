@@ -35,6 +35,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.File;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
@@ -144,6 +145,42 @@ public class GroovyToolLoader implements ApplicationRunner {
                     toolsDir, watchEnabled, pollEnabled, pollIntervalMs);
         } catch (Exception e) {
             log.error("Groovy 工具加载器启动失败", e);
+        }
+    }
+
+    /**
+     * 将数据库脚本同步到本地工具目录。数据库脚本使用固定文件名，避免标题中的特殊字符
+     * 影响路径；同步完成后再走统一 reload 流程注册 MCP 工具。
+     */
+    public synchronized void syncDatabaseScript(String action, Integer id, String content) {
+        if (id == null) {
+            throw new IllegalArgumentException("数据库脚本 id 不能为空");
+        }
+        Path target = toolsDir.resolve("db-tool-" + id + ".groovy").normalize();
+        if (!toolsDir.equals(target.getParent())) {
+            throw new IllegalArgumentException("非法脚本路径");
+        }
+        try {
+            if ("remove".equalsIgnoreCase(action)) {
+                Files.deleteIfExists(target);
+            } else if (content != null) {
+                Path temporary = Files.createTempFile(toolsDir, ".db-tool-" + id + "-", ".tmp");
+                try {
+                    Files.writeString(temporary, content, StandardCharsets.UTF_8,
+                            StandardOpenOption.TRUNCATE_EXISTING);
+                    try {
+                        Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING,
+                                StandardCopyOption.ATOMIC_MOVE);
+                    } catch (AtomicMoveNotSupportedException ignored) {
+                        Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally {
+                    Files.deleteIfExists(temporary);
+                }
+            }
+            reloadAll();
+        } catch (Exception e) {
+            throw new IllegalStateException("同步数据库 Groovy 脚本失败: " + id, e);
         }
     }
 
@@ -288,6 +325,9 @@ public class GroovyToolLoader implements ApplicationRunner {
                 .addStaticStars("org.openqa.selenium.support.ui.ExpectedConditions");
 
         CompilerConfiguration configuration = new CompilerConfiguration();
+        // GroovyScriptEngine 默认使用系统编码；Windows 中文环境可能按 GBK 读取 UTF-8
+        // 的数据库脚本，导致工具描述和字符串出现“浣跨敤...”乱码。
+        configuration.setSourceEncoding(StandardCharsets.UTF_8.name());
         configuration.addCompilationCustomizers(seleniumImports);
         engine.setConfig(configuration);
         return engine;

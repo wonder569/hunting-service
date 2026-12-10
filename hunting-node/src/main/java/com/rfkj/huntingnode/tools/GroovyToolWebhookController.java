@@ -7,6 +7,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -19,7 +20,7 @@ import java.util.Map;
 
 /**
  * Groovy 脚本热更新 Webhook 端点。
- * Git / 配置中心在脚本变更后调用此端点，服务端重扫脚本目录并推送 MCP 工具变更。
+ * 服务端在数据库脚本新增/编辑/删除后调用此端点；节点先将正文同步到本地目录，再重载 MCP 工具。
  * 路径与 token 由 application.yml 配置。
  */
 @RestController
@@ -40,14 +41,20 @@ public class GroovyToolWebhookController {
 
     @PostMapping
     public ResponseEntity<Map<String, Object>> onWebhook(
-            @RequestHeader(value = "X-Webhook-Token", required = false) String token) {
+            @RequestHeader(value = "X-Webhook-Token", required = false) String token,
+            @RequestBody(required = false) WebhookRequest request) {
         if (!authorized(token)) {
             log.warn("Webhook 鉴权失败");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("ok", false, "error", "invalid token"));
         }
 
-        loader.reload();
+        if (request != null && request.id() != null) {
+            loader.syncDatabaseScript(request.action(), request.id(), request.scriptContent());
+        } else {
+            // 兼容旧版只发送通知、不携带脚本正文的调用方。
+            loader.reload();
+        }
         List<String> tools = loader.toolNames();
         log.info("Webhook 触发重载完成，当前工具: {}", tools);
 
@@ -56,6 +63,10 @@ public class GroovyToolWebhookController {
         body.put("tools", tools);
         body.put("timestamp", System.currentTimeMillis());
         return ResponseEntity.ok(body);
+    }
+
+    private record WebhookRequest(String action, Integer id, String title, String md5,
+                                  String scriptContent, Long timestamp) {
     }
 
     private boolean authorized(String token) {
