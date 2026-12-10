@@ -4,12 +4,14 @@ import com.rfkj.huntingserver.entity.Account;
 import com.rfkj.huntingserver.entity.Candidate;
 import com.rfkj.huntingserver.entity.Channel;
 import com.rfkj.huntingserver.entity.EdgeNode;
+import com.rfkj.huntingserver.entity.GroovyScript;
 import com.rfkj.huntingserver.entity.Task;
 import com.rfkj.huntingserver.entity.User;
 import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.CandidateRepo;
 import com.rfkj.huntingserver.repo.ChannelRepo;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
+import com.rfkj.huntingserver.repo.GroovyScriptRepo;
 import com.rfkj.huntingserver.repo.TaskRepo;
 import com.rfkj.huntingserver.repo.UserRepo;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +19,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Date;
+import java.util.HexFormat;
 
 /**
  * 初始化默认管理员与演示数据（表为空时才写入）。
@@ -33,11 +39,13 @@ public class DataInitializer implements CommandLineRunner {
     private final AccountRepo accountRepo;
     private final TaskRepo taskRepo;
     private final CandidateRepo candidateRepo;
+    private final GroovyScriptRepo groovyScriptRepo;
 
     @Override
     public void run(String... args) {
         seedAdminUser();
         seedDemoData();
+        seedGroovyTools();
     }
 
     private void seedAdminUser() {
@@ -84,6 +92,175 @@ public class DataInitializer implements CommandLineRunner {
                     "已经获取简历", "139****0002", true, "https://example.com/c/2"));
             candidateRepo.save(candidate("脉脉", "王五", "前端工程师", "Vue/React，中后台经验",
                     "未回复", "137****0003", false, "https://example.com/c/3"));
+        }
+    }
+
+    /**
+     * Seed small, self-contained Selenium examples that are useful for validating the
+     * database -> webhook -> hunting-node MCP tool pipeline.  Existing records are never
+     * overwritten, so editing a demo tool in the admin page is safe across restarts.
+     */
+    private void seedGroovyTools() {
+        seedGroovyTool("百度关键词搜索", "使用 Selenium 4 打开百度并提取搜索结果标题、链接和摘要",
+                "1.0", baiduSearchScript());
+        seedGroovyTool("百度图片检索", "使用 Selenium 4 打开百度图片并提取图片地址和标题",
+                "1.0", baiduImageSearchScript());
+    }
+
+    private void seedGroovyTool(String title, String description, String version, String content) {
+        if (groovyScriptRepo.existsByTitle(title)) {
+            return;
+        }
+        GroovyScript script = new GroovyScript();
+        script.setTitle(title);
+        script.setDescription(description);
+        script.setVersion(version);
+        script.setActivated("Y");
+        script.setScriptContent(content);
+        script.setMd5(md5(content));
+        groovyScriptRepo.save(script);
+        log.info("已初始化 Groovy Selenium 工具: {}", title);
+    }
+
+    private String baiduSearchScript() {
+        return """
+                import java.net.URLEncoder
+                import java.nio.charset.StandardCharsets
+                import java.time.Duration
+                import org.openqa.selenium.By
+                import org.openqa.selenium.WebDriver
+                import org.openqa.selenium.WebElement
+                import org.openqa.selenium.chrome.ChromeDriver
+                import org.openqa.selenium.chrome.ChromeOptions
+                import org.openqa.selenium.support.ui.ExpectedConditions
+                import org.openqa.selenium.support.ui.WebDriverWait
+                
+                return [
+                    name: 'baidu-search',
+                    description: '使用 Selenium 4 搜索百度关键词并返回结果',
+                    inputSchema: [
+                        type: 'object',
+                        properties: [
+                            keyword: [type: 'string', description: '百度搜索关键词'],
+                            limit: [type: 'integer', description: '最多返回条数，默认 10，最大 20']
+                        ],
+                        required: ['keyword']
+                    ],
+                    handler: { args ->
+                        String keyword = String.valueOf(args?.keyword ?: '').trim()
+                        if (!keyword) {
+                            return [error: 'keyword 不能为空']
+                        }
+                        int limit = Math.min(Math.max((args?.limit ?: 10) as int, 1), 20)
+                        WebDriver driver = null
+                        try {
+                            ChromeOptions options = new ChromeOptions()
+                            options.addArguments('--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
+                                    '--window-size=1440,1200')
+                            driver = new ChromeDriver(options)
+                            String url = 'https://www.baidu.com/s?wd=' +
+                                    URLEncoder.encode(keyword, StandardCharsets.UTF_8)
+                            driver.get(url)
+                            new WebDriverWait(driver, Duration.ofSeconds(15))
+                                    .until(ExpectedConditions.presenceOfElementLocated(By.cssSelector('body')))
+                            
+                            List<WebElement> cards = driver.findElements(By.cssSelector('div.result, div.c-container'))
+                            def results = cards.take(limit).collect { WebElement card ->
+                                List<WebElement> links = card.findElements(By.cssSelector('h3 a'))
+                                WebElement link = links ? links[0] : null
+                                String title = link?.getText()?.trim()
+                                String href = link?.getAttribute('href')
+                                String text = card.getText()?.trim()
+                                [title: title ?: '', url: href ?: '', snippet: text ?: '']
+                            }.findAll { item -> item.title || item.url }
+                            [keyword: keyword, count: results.size(), results: results]
+                        } catch (Exception e) {
+                            [error: '百度搜索执行失败', detail: e.message ?: e.class.simpleName]
+                        } finally {
+                            if (driver != null) {
+                                try {
+                                    driver.quit()
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
+                    }
+                ]
+                """;
+    }
+
+    private String baiduImageSearchScript() {
+        return """
+                import java.net.URLEncoder
+                import java.nio.charset.StandardCharsets
+                import java.time.Duration
+                import org.openqa.selenium.By
+                import org.openqa.selenium.WebDriver
+                import org.openqa.selenium.WebElement
+                import org.openqa.selenium.chrome.ChromeDriver
+                import org.openqa.selenium.chrome.ChromeOptions
+                import org.openqa.selenium.support.ui.ExpectedConditions
+                import org.openqa.selenium.support.ui.WebDriverWait
+                
+                return [
+                    name: 'baidu-image-search',
+                    description: '使用 Selenium 4 搜索百度图片并返回图片地址',
+                    inputSchema: [
+                        type: 'object',
+                        properties: [
+                            keyword: [type: 'string', description: '百度图片搜索关键词'],
+                            limit: [type: 'integer', description: '最多返回图片数，默认 10，最大 30']
+                        ],
+                        required: ['keyword']
+                    ],
+                    handler: { args ->
+                        String keyword = String.valueOf(args?.keyword ?: '').trim()
+                        if (!keyword) {
+                            return [error: 'keyword 不能为空']
+                        }
+                        int limit = Math.min(Math.max((args?.limit ?: 10) as int, 1), 30)
+                        WebDriver driver = null
+                        try {
+                            ChromeOptions options = new ChromeOptions()
+                            options.addArguments('--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
+                                    '--window-size=1440,1200')
+                            driver = new ChromeDriver(options)
+                            String url = 'https://image.baidu.com/search/index?tn=baiduimage&word=' +
+                                    URLEncoder.encode(keyword, StandardCharsets.UTF_8)
+                            driver.get(url)
+                            new WebDriverWait(driver, Duration.ofSeconds(15))
+                                    .until(ExpectedConditions.presenceOfElementLocated(By.cssSelector('img')))
+                            
+                            def images = driver.findElements(By.cssSelector('img')).collect { WebElement image ->
+                                String imageUrl = ['data-imgurl', 'data-original', 'src']
+                                        .collect { name -> image.getAttribute(name) }
+                                        .find { value -> value?.startsWith('http') }
+                                [url: imageUrl ?: '', title: image.getAttribute('alt') ?: '']
+                            }.findAll { item -> item.url }
+                                    .unique { item -> item.url }
+                                    .take(limit)
+                            [keyword: keyword, count: images.size(), images: images]
+                        } catch (Exception e) {
+                            [error: '百度图片搜索执行失败', detail: e.message ?: e.class.simpleName]
+                        } finally {
+                            if (driver != null) {
+                                try {
+                                    driver.quit()
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
+                    }
+                ]
+                """;
+    }
+
+    private static String md5(String content) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("MD5")
+                    .digest(content.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("MD5 算法不可用", e);
         }
     }
 

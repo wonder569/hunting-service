@@ -16,14 +16,23 @@ a { text-decoration: none; }
 .admin-wrapper { min-height: 100vh; }
 .admin-sidebar {
   position: fixed; top: 0; left: 0; bottom: 0; width: var(--sidebar-width);
-  background: var(--sidebar-bg); color: var(--sidebar-text); overflow-y: auto; z-index: 100;
-  padding-bottom: 86px;
+  background: var(--sidebar-bg); color: var(--sidebar-text); z-index: 100;
+  display: flex; flex-direction: column; overflow: hidden;
 }
 .admin-sidebar .logo {
+  flex: 0 0 var(--header-h);
   height: var(--header-h); line-height: var(--header-h); text-align: center;
   color: #fff; font-size: 17px; font-weight: 600; letter-spacing: 1px;
   border-bottom: 1px solid #1f2d3d;
 }
+.admin-sidebar > .nav {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  scrollbar-width: thin; scrollbar-color: #52657d transparent;
+  flex-wrap: nowrap;
+}
+.admin-sidebar > .nav::-webkit-scrollbar { width: 7px; }
+.admin-sidebar > .nav::-webkit-scrollbar-thumb { background: #52657d; border-radius: 4px; }
+.admin-sidebar > .nav::-webkit-scrollbar-track { background: transparent; }
 .admin-sidebar .nav-link {
   color: var(--sidebar-text); padding: 12px 20px; display: flex; align-items: center; gap: 10px;
   border-left: 3px solid transparent; transition: all .2s;
@@ -98,7 +107,7 @@ table.data-table td, table.data-table th { vertical-align: middle; }
 }
 .admin-sidebar .nav-link.active::before { opacity: 1; background: #fff; }
 .admin-sidebar .sidebar-footer {
-  position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 20px;
+  flex: 0 0 auto; padding: 14px 20px;
   border-top: 1px solid #1f2d3d; font-size: 12px; color: #8492a6;
 }
 .admin-sidebar .sidebar-footer span, .admin-sidebar .sidebar-footer small { display: block; }

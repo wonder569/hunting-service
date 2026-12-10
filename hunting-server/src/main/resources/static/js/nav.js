@@ -40,11 +40,12 @@ function loadPage(href, pushState) {
             }
         });
         $('#page-content').replaceWith($content);
-        setActiveMenu();
-        initTables();
         if (pushState !== false) {
             history.pushState({}, '', href);
         }
+        // 更新地址后再计算菜单状态，否则局部导航后仍会高亮旧页面。
+        setActiveMenu();
+        initTables();
         window.scrollTo(0, 0);
     }).fail(handleError);
 }
