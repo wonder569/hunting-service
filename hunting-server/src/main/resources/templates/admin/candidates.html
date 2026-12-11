@@ -1,50 +1,14 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::page})}">
 <head>
     <title>候选人</title>
 </head>
 <body>
-<main id="page-content" class="admin-content" th:fragment="content">
-    <div class="page-card table-card">
-        <div class="card-head">
-            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
-            <form class="filter-form" data-filter-form autocomplete="off">
-                <input type="search" class="form-control form-control-sm" name="candidateName" data-filter-field="candidateName" placeholder="姓名">
-                <input type="search" class="form-control form-control-sm" name="candidateJob" data-filter-field="candidateJob" placeholder="职位">
-                <input type="search" class="form-control form-control-sm" name="candidateSource" data-filter-field="candidateSource" placeholder="来源">
-                <input type="search" class="form-control form-control-sm" name="candidateChatStatus" data-filter-field="candidateChatStatus" placeholder="沟通状态">
-                <select class="form-select form-select-sm" name="candidateIsUploaded" data-filter-field="candidateIsUploaded">
-                    <option value="">入库：全部</option>
-                    <option value="true">已入库</option>
-                    <option value="false">未入库</option>
-                </select>
-                <button type="submit" class="btn btn-sm btn-primary">查询</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
-            </form>
-        </div>
-        <div class="table-wrap">
-            <table class="table table-hover align-middle w-100"
-                   data-dt data-dt-url="/admin/api/dt/candidates" data-dt-order="0,asc"
-                   data-crud-resource="/admin/api/candidates">
-                <thead>
-                <tr>
-                    <th data-field="candidateName" data-width="110px">姓名</th>
-                    <th data-field="candidateJob">职位</th>
-                    <th data-field="candidateSource" data-width="100px">来源</th>
-                    <th data-field="candidateChatStatus" data-dt-render="badge" data-width="120px">沟通状态</th>
-                    <th data-field="candidateContact" data-width="130px">联系方式</th>
-                    <th data-field="candidateIsUploaded" data-dt-render="bool"
-                        data-map='{"true":"已入库","false":"未入库"}' data-width="100px">入库</th>
-                    <th data-field="resumeLength" data-dt-render="resume" data-orderable="false"
-                        data-width="90px">简历</th>
-                    <th data-field="candidateOnlineLink" data-dt-render="link" data-orderable="false"
-                        data-width="80px">链接</th>
-                </tr>
-                </thead>
-            </table>
-        </div>
-    </div>
-</main>
+<div th:fragment="page">
+    <script th:inline="javascript">
+        __jsxLoad(/*[[@{/jsx/pages/candidates.jsx}]]*/ '/jsx/pages/candidates.jsx');
+    </script>
+</div>
 </body>
 </html>

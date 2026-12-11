@@ -1,37 +1,14 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::page})}">
 <head>
     <title>边缘节点</title>
 </head>
 <body>
-<main id="page-content" class="admin-content" th:fragment="content">
-    <div class="page-card table-card">
-        <div class="card-head">
-            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
-            <form class="filter-form" data-filter-form autocomplete="off">
-                <input type="search" class="form-control form-control-sm" name="nodeName" data-filter-field="nodeName" placeholder="节点名称">
-                <input type="search" class="form-control form-control-sm" name="nodeUrl" data-filter-field="nodeUrl" placeholder="节点地址">
-                <button type="submit" class="btn btn-sm btn-primary">查询</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
-            </form>
-        </div>
-        <div class="table-wrap">
-            <table class="table table-hover align-middle w-100"
-                   data-dt data-dt-url="/admin/api/dt/edge-nodes" data-dt-order="0,asc"
-                   data-crud-resource="/admin/api/edge-nodes">
-                <thead>
-                <tr>
-                    <th data-field="nodeName">节点名称</th>
-                    <th data-field="nodeUrl">节点地址</th>
-                    <th data-field="lastActiveTime" data-width="180px">最后活跃时间</th>
-                    <th data-field="hasToken" data-dt-render="bool" data-map='{"true":"已配置","false":"未配置"}'
-                        data-width="100px">Token</th>
-                </tr>
-                </thead>
-            </table>
-        </div>
-    </div>
-</main>
+<div th:fragment="page">
+    <script th:inline="javascript">
+        __jsxLoad(/*[[@{/jsx/pages/edge-nodes.jsx}]]*/ '/jsx/pages/edge-nodes.jsx');
+    </script>
+</div>
 </body>
 </html>

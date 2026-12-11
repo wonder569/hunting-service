@@ -1,0 +1,78 @@
+/**
+ * React + Ant Design 版后台的少量补充样式。
+ * 组件样式由 antd 提供，这里只覆盖布局骨架与代码编辑器。
+ */
+
+/* ---------- 布局骨架 ---------- */
+.app-sider { position: sticky; top: 0; height: 100vh; }
+.app-logo {
+    height: 56px; line-height: 56px; text-align: center;
+    color: #fff; font-weight: 700; letter-spacing: 2px; font-size: 15px;
+}
+.app-sider-caption { color: rgba(255, 255, 255, .45); font-size: 12px; padding: 0 24px 8px; }
+.app-sider-footer {
+    position: absolute; bottom: 12px; width: 100%; text-align: center;
+    color: rgba(255, 255, 255, .35); font-size: 12px;
+}
+.app-header {
+    background: #fff; padding: 0 24px; display: flex;
+    align-items: center; justify-content: space-between;
+    box-shadow: 0 1px 4px rgba(0, 21, 41, .08);
+}
+.app-header-title { display: flex; align-items: center; gap: 8px; }
+.app-header-sep { color: #ccc; }
+.app-user-box { cursor: pointer; }
+.app-content { padding: 20px; background: #f5f6fa; }
+
+/* ---------- 列表工具栏 ---------- */
+.app-toolbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.app-filter-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.app-filter-form .ant-form-item { margin: 0; }
+.app-avatar-cell { display: flex; align-items: center; gap: 8px; }
+.app-progress-cell { min-width: 130px; }
+.app-progress-text { font-size: 12px; }
+.app-form-error { margin-bottom: 16px; }
+
+/* ---------- 仪表盘 ---------- */
+.app-stat-grid {
+    display: grid; gap: 16px; margin-bottom: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.app-quick-grid {
+    display: grid; gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.app-quick-card { display: block; padding: 18px; border-radius: 8px; background: #fafafa; transition: all .2s; }
+.app-quick-card:hover { background: #eef2ff; transform: translateY(-2px); }
+.app-quick-card strong { display: block; font-size: 15px; margin-bottom: 4px; }
+.app-quick-card span { color: #888; font-size: 12px; }
+
+/* ---------- Groovy 代码编辑器 ---------- */
+.code-editor {
+    display: flex; border: 1px solid #d9d9d9; border-radius: 6px;
+    overflow: hidden; background: #fff;
+}
+.code-editor:focus-within { border-color: #4f46e5; }
+.code-editor-gutter {
+    user-select: none; padding: 8px 8px 8px 6px; text-align: right;
+    color: #999; background: #fafafa; white-space: pre; overflow: hidden;
+    font: 13px/1.55 SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace;
+}
+.code-editor-body { position: relative; flex: 1; }
+.code-editor-input {
+    position: relative; z-index: 2; width: 100%; border: 0; outline: 0;
+    resize: none; padding: 8px 10px; background: transparent;
+    color: transparent; caret-color: #111; white-space: pre; overflow: auto; tab-size: 4;
+    font: 13px/1.55 SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace;
+}
+.code-editor-input::placeholder { color: transparent; }
+.code-editor-highlight {
+    position: absolute; inset: 0; z-index: 1; margin: 0; padding: 8px 10px;
+    overflow: hidden; pointer-events: none; white-space: pre;
+    font: 13px/1.55 SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace;
+}
+.tok-comment { color: #999988; font-style: italic; }
+.tok-string { color: #d14; }
+.tok-annotation { color: #a71d5d; }
+.tok-number { color: #099; }
+.tok-keyword { color: #333; font-weight: 600; }
