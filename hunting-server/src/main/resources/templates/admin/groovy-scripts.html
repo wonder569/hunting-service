@@ -1,44 +1,14 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::page})}">
 <head>
     <title>Groovy 脚本</title>
 </head>
 <body>
-<main id="page-content" class="admin-content" th:fragment="content">
-    <div class="page-card table-card">
-        <div class="card-head">
-            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
-            <form class="filter-form" data-filter-form autocomplete="off">
-                <input type="search" class="form-control form-control-sm" name="title" data-filter-field="title" placeholder="脚本标题">
-                <input type="search" class="form-control form-control-sm" name="version" data-filter-field="version" placeholder="版本号">
-                <select class="form-select form-select-sm" name="activated" data-filter-field="activated">
-                    <option value="">激活状态</option>
-                    <option value="Y">已激活</option>
-                    <option value="N">未激活</option>
-                </select>
-                <button type="submit" class="btn btn-sm btn-primary">查询</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
-            </form>
-        </div>
-        <div class="table-wrap">
-            <table class="table table-hover align-middle w-100"
-                   data-dt data-dt-url="/admin/api/dt/groovy-scripts" data-dt-order="1,desc"
-                   data-crud-resource="/admin/api/groovy-scripts">
-                <thead>
-                <tr>
-                    <th data-dt-render="actions" data-orderable="false" data-searchable="false"
-                        data-resource="/admin/api/groovy-scripts" data-width="250px">操作</th>
-                    <th data-field="title">脚本标题</th>
-                    <th data-field="description" data-dt-render="truncate" data-maxlen="40">描述</th>
-                    <th data-field="version" data-width="90px">版本号</th>
-                    <th data-field="activated" data-dt-render="badge" data-width="100px">激活</th>
-                    <th data-field="md5" data-dt-render="truncate" data-maxlen="12" data-orderable="false">MD5</th>
-                </tr>
-                </thead>
-            </table>
-        </div>
-    </div>
-</main>
+<div th:fragment="page">
+    <script th:inline="javascript">
+        __jsxLoad(/*[[@{/jsx/pages/groovy-scripts.jsx}]]*/ '/jsx/pages/groovy-scripts.jsx');
+    </script>
+</div>
 </body>
 </html>

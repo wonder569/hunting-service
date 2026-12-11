@@ -1,40 +1,56 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
-      th:fragment="layout(title, content)">
+      th:fragment="layout(title, page)">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
     <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
     <title th:replace="${title}">管理后台</title>
-    <link rel="stylesheet" th:href="@{/bootstrap.min.css}">
-    <link rel="stylesheet" th:href="@{/DataTables-3.1.6/css/dataTables.bootstrap5.min.css}">
-    <link rel="stylesheet" th:href="@{/css/admin.css}">
+    <link rel="stylesheet" th:href="@{/vendor/antd/reset.css}">
+    <link rel="stylesheet" th:href="@{/css/jsx.css}">
 </head>
 <body>
-<div class="admin-wrapper">
-    <aside th:replace="~{admin/fragments/sidebar :: sidebar}"></aside>
-    <div class="admin-main">
-        <header th:replace="~{admin/fragments/header :: header}"></header>
-        <main class="admin-content" th:replace="${content}"></main>
-    </div>
-</div>
-
-<div class="toast-container" id="toast-container"></div>
+<div id="root"></div>
 
 <script th:inline="javascript">
     window.__CTX__ = /*[[@{/}]]*/ '/';
+    window.__PAGE__ = {
+        user: /*[[${currentUser != null ? currentUser : ''}]]*/ '',
+        title: /*[[${pageTitle != null ? pageTitle : ''}]]*/ '',
+        menu: /*[[${activeMenu != null ? activeMenu : ''}]]*/ ''
+    };
 </script>
-<script type="importmap" th:inline="javascript">
-    {
-        "imports": {
-            "jquery": /*[[@{/jquery.module.min.js}]]*/ '/jquery.module.min.js',
-            "datatables.net": /*[[@{/DataTables-3.1.6/js/dataTables.mjs}]]*/ '/DataTables-3.1.6/js/dataTables.mjs',
-            "datatables.net-bs5": /*[[@{/DataTables-3.1.6/js/dataTables.bootstrap5.mjs}]]*/ '/DataTables-3.1.6/js/dataTables.bootstrap5.mjs'
-        }
+
+<!-- React 18 UMD + antd 5 UMD（内置多语言） + dayjs（antd 运行时依赖） -->
+<script th:src="@{/vendor/dayjs/dayjs.min.js}"></script>
+<script th:src="@{/vendor/dayjs/plugin/customParseFormat.js}"></script>
+<script th:src="@{/vendor/dayjs/plugin/weekday.js}"></script>
+<script th:src="@{/vendor/dayjs/plugin/localeData.js}"></script>
+<script th:src="@{/vendor/dayjs/plugin/weekOfYear.js}"></script>
+<script th:src="@{/vendor/dayjs/plugin/weekYear.js}"></script>
+<script th:src="@{/vendor/dayjs/plugin/advancedFormat.js}"></script>
+<script th:src="@{/vendor/dayjs/plugin/quarterOfYear.js}"></script>
+<script th:src="@{/vendor/dayjs/locale/zh-cn.js}"></script>
+<script>
+    ['customParseFormat', 'weekday', 'localeData', 'weekOfYear', 'weekYear', 'advancedFormat', 'quarterOfYear']
+        .forEach(function (name) {
+            if (window['dayjs_plugin_' + name]) {
+                dayjs.extend(window['dayjs_plugin_' + name]);
+            }
+        });
+    if (window.dayjs_locale_zh_cn) {
+        dayjs.locale(window.dayjs_locale_zh_cn);
     }
 </script>
-<script th:src="@{/bootstrap.bundle.min.js}"></script>
-<script type="module" th:src="@{/js/main.js}"></script>
+<script th:src="@{/vendor/react/react.production.min.js}"></script>
+<script th:src="@{/vendor/react/react-dom.production.min.js}"></script>
+<script th:src="@{/vendor/antd/antd-with-locales.min.js}"></script>
+
+<!-- Babel 在浏览器内编译 JSX，jsx/loader.js 负责模块图的加载与执行 -->
+<script th:src="@{/vendor/babel/babel.min.js}"></script>
+<script th:src="@{/jsx/loader.js}"></script>
+
+<div th:replace="${page}"></div>
 </body>
 </html>

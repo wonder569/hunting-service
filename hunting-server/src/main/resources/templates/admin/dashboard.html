@@ -1,66 +1,25 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::page})}">
 <head>
     <title>仪表盘</title>
 </head>
 <body>
-<main id="page-content" class="admin-content" th:fragment="content">
-    <div class="stat-grid">
-        <div class="stat-card">
-            <div class="label">任务总数</div>
-            <div class="value" th:text="${stats.tasks}">0</div>
-            <div class="hint">采集 / 上传 / 沟通任务</div>
-        </div>
-        <div class="stat-card">
-            <div class="label">候选人</div>
-            <div class="value" th:text="${stats.candidates}">0</div>
-            <div class="hint">去重后入库</div>
-        </div>
-        <div class="stat-card">
-            <div class="label">账号</div>
-            <div class="value" th:text="${stats.accounts}">0</div>
-            <div class="hint">渠道采集账号</div>
-        </div>
-        <div class="stat-card">
-            <div class="label">渠道 / 节点</div>
-            <div class="value">
-                <span th:text="${stats.channels}">0</span>
-                <span class="text-muted" style="font-size:16px"> / </span>
-                <span th:text="${stats.edgeNodes}">0</span>
-            </div>
-            <div class="hint">渠道数 / 边缘节点数</div>
-        </div>
-    </div>
-
-    <div class="page-card">
-        <div class="card-head">
-            <div>
-                <h5>快捷入口</h5>
-                <div class="text-muted small">列表统一由 jQuery DataTables 服务端分页渲染，接口返回 DTO。</div>
-            </div>
-        </div>
-        <div class="quick-grid">
-            <a class="quick-card" th:href="@{/admin/tasks}" data-partial>
-                <strong>任务管理</strong><span>查看任务状态与进度</span>
-            </a>
-            <a class="quick-card" th:href="@{/admin/candidates}" data-partial>
-                <strong>候选人</strong><span>来源、沟通状态、是否入库</span>
-            </a>
-            <a class="quick-card" th:href="@{/admin/accounts}" data-partial>
-                <strong>账号管理</strong><span>账号与渠道/节点绑定关系</span>
-            </a>
-            <a class="quick-card" th:href="@{/admin/channels}" data-partial>
-                <strong>渠道管理</strong><span>渠道权重与登录方式</span>
-            </a>
-            <a class="quick-card" th:href="@{/admin/edge-nodes}" data-partial>
-                <strong>边缘节点</strong><span>节点存活与 Token 配置</span>
-            </a>
-            <a class="quick-card" th:href="@{/admin/users}" data-partial>
-                <strong>用户管理</strong><span>后台账号启停</span>
-            </a>
-        </div>
-    </div>
-</main>
+<div th:fragment="page">
+    <script th:inline="javascript">
+        window.__PAGE_DATA__ = {
+            stats: {
+                tasks: /*[[${stats != null ? stats.tasks : 0}]]*/ 0,
+                candidates: /*[[${stats != null ? stats.candidates : 0}]]*/ 0,
+                accounts: /*[[${stats != null ? stats.accounts : 0}]]*/ 0,
+                channels: /*[[${stats != null ? stats.channels : 0}]]*/ 0,
+                edgeNodes: /*[[${stats != null ? stats.edgeNodes : 0}]]*/ 0
+            }
+        };
+    </script>
+    <script th:inline="javascript">
+        __jsxLoad(/*[[@{/jsx/pages/dashboard.jsx}]]*/ '/jsx/pages/dashboard.jsx');
+    </script>
+</div>
 </body>
 </html>

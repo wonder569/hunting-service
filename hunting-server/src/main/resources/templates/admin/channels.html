@@ -1,39 +1,14 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::page})}">
 <head>
     <title>渠道管理</title>
 </head>
 <body>
-<main id="page-content" class="admin-content" th:fragment="content">
-    <div class="page-card table-card">
-        <div class="card-head">
-            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增</button>
-            <form class="filter-form" data-filter-form autocomplete="off">
-                <input type="search" class="form-control form-control-sm" name="channelName" data-filter-field="channelName" placeholder="渠道名称">
-                <input type="search" class="form-control form-control-sm" name="channelUrl" data-filter-field="channelUrl" placeholder="渠道地址">
-                <input type="search" class="form-control form-control-sm" name="loginType" data-filter-field="loginType" placeholder="登录方式">
-                <input type="number" class="form-control form-control-sm" name="weight" data-filter-field="weight" placeholder="权重">
-                <button type="submit" class="btn btn-sm btn-primary">查询</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-filter-reset>重置</button>
-            </form>
-        </div>
-        <div class="table-wrap">
-            <table class="table table-hover align-middle w-100"
-                   data-dt data-dt-url="/admin/api/dt/channels" data-dt-order="3,desc"
-                   data-crud-resource="/admin/api/channels">
-                <thead>
-                <tr>
-                    <th data-field="channelName">渠道名称</th>
-                    <th data-field="channelUrl" data-dt-render="link">渠道地址</th>
-                    <th data-field="loginType" data-dt-render="badge" data-width="110px">登录方式</th>
-                    <th data-field="weight" data-width="80px">权重</th>
-                    <th data-field="channelDesc" data-dt-render="truncate" data-maxlen="40">描述</th>
-                </tr>
-                </thead>
-            </table>
-        </div>
-    </div>
-</main>
+<div th:fragment="page">
+    <script th:inline="javascript">
+        __jsxLoad(/*[[@{/jsx/pages/channels.jsx}]]*/ '/jsx/pages/channels.jsx');
+    </script>
+</div>
 </body>
 </html>

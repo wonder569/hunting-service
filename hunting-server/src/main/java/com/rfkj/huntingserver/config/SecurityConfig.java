@@ -55,7 +55,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // 放行登录页面、静态资源、错误页面
                         .requestMatchers("/login", "/css/**", "/js/**", "/images/**", "/img/**",
-                                "/DataTables-3.1.6/**", "/*.css", "/*.js", "/favicon.ico", "/error").permitAll()
+                                "/vendor/**", "/jsx/**", "/*.css", "/*.js", "/favicon.ico", "/error").permitAll()
                         // 其他所有请求都需要认证
                         .anyRequest().authenticated()
                 )
