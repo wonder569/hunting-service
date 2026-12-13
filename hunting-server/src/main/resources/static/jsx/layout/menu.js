@@ -11,7 +11,8 @@ export const NAV_ITEMS = [
     { key: 'channels', path: '/admin/channels', label: '渠道管理' },
     { key: 'edge-nodes', path: '/admin/edge-nodes', label: '边缘节点' },
     { key: 'users', path: '/admin/users', label: '用户管理' },
-    { key: 'groovy-scripts', path: '/admin/groovy-scripts', label: 'Groovy 脚本' }
+    { key: 'groovy-scripts', path: '/admin/groovy-scripts', label: 'Groovy 脚本' },
+    { key: 'scheduled-tasks', path: '/admin/scheduled-tasks', label: '定时任务' }
 ];
 
 /** 按当前地址推断菜单 key（模板未注入 activeMenu 时的兜底）。 */
