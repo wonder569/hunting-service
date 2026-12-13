@@ -17,6 +17,11 @@
             <version>2.16.1</version> <!-- 确保版本兼容 JDK 21 -->
         </dependency>
 
+        <dependency>
+            <groupId>org.apache.groovy</groupId>
+            <artifactId>groovy</artifactId>
+            <version>4.0.28</version>
+        </dependency>
         <!-- mcp-client -->
         <dependency>
             <groupId>org.springframework.ai</groupId>

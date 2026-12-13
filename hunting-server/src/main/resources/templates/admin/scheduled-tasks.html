@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{admin/layout :: layout(~{::title}, ~{::main})}">
+<head><title>定时任务</title></head>
+<body>
+<main id="page-content" class="admin-content" th:fragment="content">
+    <div class="page-card table-card">
+        <div class="card-head">
+            <button type="button" class="btn btn-sm btn-primary card-head-add" data-crud-add>新增定时任务</button>
+            <form class="filter-form" data-filter-form>
+                <input class="form-control form-control-sm" data-filter-field="title" placeholder="任务名称">
+                <select class="form-select form-select-sm" data-filter-field="enabled">
+                    <option value="">全部状态</option><option value="true">启用</option><option value="false">停用</option>
+                </select>
+                <button class="btn btn-sm btn-primary" type="submit">查询</button>
+                <button class="btn btn-sm btn-outline-secondary" type="button" data-filter-reset>重置</button>
+            </form>
+        </div>
+        <div class="alert alert-warning m-3 mb-0 small">
+            Groovy 在服务端以应用权限执行，仅限可信管理员编辑。停用仅停止后续自动触发，不中断运行中的脚本。
+            同一任务串行执行，错过的 Cron 不补跑；立即执行会进入 Quartz 队列。
+        </div>
+        <details class="m-3 small">
+            <summary>脚本上下文与 MCP 调用示例</summary>
+            <p class="mt-2">params：JSON 参数；task：任务 ID / 名称；out：日志输出；mcpClient / mcpClients：多服务器客户端。</p>
+            <pre class="bg-body-tertiary p-3"><code>println "开始执行 ${task.title}"
+println mcpClient.names()
+// 按 application.yml 中的 Server 名称选择连接；连接按需初始化。
+def tools = mcpClient.listTools('hunting-node')
+println tools
+return mcpClient.callTool('hunting-node', 'hello-check', [:])
+// 原始 SDK 客户端：mcpClient.client('other-server')</code></pre>
+            <p>Quartz Cron 示例：0 */5 * * * ?（每 5 分钟）；0 0 9 * * ?（每天 9 点）。</p>
+        </details>
+        <div class="table-wrap">
+            <table class="table table-hover align-middle w-100" data-dt data-dt-url="/admin/api/dt/scheduled-tasks"
+                   data-dt-order="0,desc" data-crud-resource="/admin/api/scheduled-tasks">
+                <thead><tr>
+                    <th data-field="id">ID</th><th data-field="title">任务名称</th>
+                    <th data-field="cronExpression">Cron</th><th data-field="timeZone">时区</th>
+                    <th data-field="enabled" data-dt-render="bool">启用</th>
+                </tr></thead>
+            </table>
+        </div>
+    </div>
+</main>
+</body>
+</html>

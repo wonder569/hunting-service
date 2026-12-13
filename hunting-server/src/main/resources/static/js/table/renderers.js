@@ -82,6 +82,12 @@ export const renderers = {
                 + ' data-id="' + id + '" data-enabled="' + enabled + '">'
                 + (enabled ? '停用' : '启用') + '</button>';
         }
+        if (opts.resource === '/admin/api/scheduled-tasks') {
+            html += '<button type="button" class="btn btn-outline-secondary" data-schedule-action="toggle" data-id="' + id + '">'
+                + (row.enabled ? '停用' : '启用') + '</button>'
+                + '<button type="button" class="btn btn-outline-success" data-schedule-action="run" data-id="' + id + '">执行</button>'
+                + '<button type="button" class="btn btn-outline-info" data-schedule-action="logs" data-id="' + id + '">日志</button>';
+        }
         if (opts.resource === '/admin/api/groovy-scripts') {
             html += '<button type="button" class="btn btn-outline-info"'
                 + ' data-groovy-script-content data-id="' + id + '">编辑脚本</button>';

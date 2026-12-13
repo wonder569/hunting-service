@@ -48,6 +48,18 @@ spring:
             isClustered: false
 
 app:
+  scheduler:
+    reconcile-interval-ms: 30000
+  # 独立的按需连接客户端；无需开启 Spring AI 的启动自动连接。
+  # 添加 servers.<名称> 即可让 Groovy 通过 mcpClient.callTool(名称, 工具, 参数) 调用。
+  scheduler-mcp:
+    servers:
+      hunting-node:
+        url: ${SCHEDULER_MCP_NODE_URL:http://127.0.0.1:9011}
+        endpoint: /mcp
+        timeout-seconds: 60
+        # headers:
+        #   Authorization: ${SCHEDULER_MCP_AUTHORIZATION:}
   hunting-platform-url: "http://127.0.0.1:8088"
   hunting-platform-token: "hunting-platform-token-12345678"
   groovy-tools:
@@ -58,11 +70,16 @@ app:
       # 需与第三方 X-Webhook-Token 配置一致
       token: ${GROOVY_TOOLS_WEBHOOK_TOKEN:change-me}
   rocketmq:
-    endpoints: "193.112.24.251:8081"
-    topic: "talent-hunting"
-    consumer-group: "server-agent-hunting"
-    request-timeout-seconds: "10"
-    consumption-thread-count: "5"
+    enabled: ${ROCKETMQ_ENABLED:true}
+    # RocketMQ 5 Proxy gRPC endpoint，不是 NameServer（9876）或 Remoting Broker（10911）。
+    endpoints: ${ROCKETMQ_ENDPOINTS:193.112.24.251:8081}
+    topic: ${ROCKETMQ_TOPIC:talent-hunting}
+    consumer-group: ${ROCKETMQ_CONSUMER_GROUP:server-agent-hunting}
+    request-timeout-seconds: ${ROCKETMQ_REQUEST_TIMEOUT_SECONDS:10}
+    consumption-thread-count: ${ROCKETMQ_CONSUMPTION_THREAD_COUNT:5}
+    # Proxy 开启 ACL 时通过环境变量提供，禁止在仓库中填写真实密钥。
+    access-key: ${ROCKETMQ_ACCESS_KEY:}
+    secret-key: ${ROCKETMQ_SECRET_KEY:}
   security:
     jwt:
       secret: ${JWT_SECRET:1093HJXHJYSYFUIEUHGGIRGHJSJKHDLKASJDLklAKLSHDHKGETKASDYUOIYEGBLJLSJDGHJ02989739643724578612368}

@@ -1,6 +1,8 @@
 package com.rfkj.huntingserver.entity;
 
 import lombok.Data;
+import jakarta.persistence.Column;
+import jakarta.persistence.Lob;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -27,7 +29,17 @@ public class Task {
     private String idempotencyKey;
 
     // 任务参数
+    @Lob
+    @Column(columnDefinition = "LONGTEXT")
     private String paramsPayload;
+
+    // Nullable for historical/manual tasks. Unique MQ business key prevents concurrent duplicate requests.
+    @Column(unique = true, length = 64)
+    private String mqRequestKey;
+    private String jdId;
+    private String ownerId;
+    private String source;
+    private String eventId;
 
     // 任务结果
     private String resultPayload;

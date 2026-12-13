@@ -70,6 +70,12 @@ public class AdminController {
         return page(model, "groovy-scripts", "Groovy 脚本", "admin/groovy-scripts", partial);
     }
 
+    @GetMapping("/scheduled-tasks")
+    public String scheduledTasks(Model model,
+                                 @RequestHeader(value = "X-Partial", required = false) String partial) {
+        return page(model, "scheduled-tasks", "定时任务", "admin/scheduled-tasks", partial);
+    }
+
     private String page(Model model, String menu, String title, String template, String partial) {
         model.addAttribute("activeMenu", menu);
         model.addAttribute("pageTitle", title);

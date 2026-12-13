@@ -25,9 +25,9 @@ replay_pid*
 /target
 
 .idea
-
 .github
 .vscode
+
 
 
 *.lst

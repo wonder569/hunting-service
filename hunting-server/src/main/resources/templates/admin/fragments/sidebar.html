@@ -18,6 +18,8 @@
            th:href="@{/admin/users}" data-partial data-menu="users">用户管理</a>
         <a class="nav-link" th:classappend="${activeMenu == 'groovy-scripts'} ? 'active' : ''"
            th:href="@{/admin/groovy-scripts}" data-partial data-menu="groovy-scripts">Groovy 脚本</a>
+        <a class="nav-link" th:classappend="${activeMenu == 'scheduled-tasks'} ? 'active' : ''"
+           th:href="@{/admin/scheduled-tasks}" data-partial data-menu="scheduled-tasks">定时任务</a>
     </nav>
     <div class="sidebar-footer">
         <span>Thymeleaf + jQuery DataTables</span>
