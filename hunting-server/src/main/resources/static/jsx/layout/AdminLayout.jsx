@@ -1,6 +1,9 @@
 /**
  * 后台整体布局：antd ConfigProvider + App（全局提示上下文）
  * + 深色侧边栏 + 顶栏（页面标题 / 当前用户 / 退出）+ 内容区。
+ *
+ * SPA 模式：pageKey 由 App 状态提供，菜单点击走 onNavigate（局部刷新）；
+ * 未传 onNavigate 时回退整页跳转。
  */
 import { Layout, Menu, ConfigProvider, App as AntApp, Avatar, Dropdown, Space, Typography } from 'antd';
 
@@ -9,7 +12,7 @@ const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
 
 import { url, pageInfo } from '../core/context.js';
-import { NAV_ITEMS, activeMenuFromPath } from './menu.js';
+import { NAV_ITEMS, activeMenuFromPath, pageTitleOf } from './menu.js';
 import { registerAppApi } from '../ui/message.js';
 
 const zhCN = window.antd && window.antd.locales && window.antd.locales.zh_CN;
@@ -23,12 +26,18 @@ function AppBridge() {
     return null;
 }
 
-function Sidebar() {
+function Sidebar(props) {
     const page = pageInfo();
-    const [selected, setSelected] = useState(page.menu || activeMenuFromPath());
+    const [selected, setSelected] = useState(props.pageKey || page.menu || activeMenuFromPath());
     const items = NAV_ITEMS.map(function (item) {
         return { key: item.key, label: item.label };
     });
+    // 受控：跟随外部 pageKey（SPA 导航时由 App 更新）
+    useEffect(function () {
+        if (props.pageKey) {
+            setSelected(props.pageKey);
+        }
+    }, [props.pageKey]);
     return (
         <Sider theme="dark" width={216} className="app-sider">
             <div className="app-logo">HUNTING ADMIN</div>
@@ -40,8 +49,13 @@ function Sidebar() {
                 items={items}
                 onClick={function (info) {
                     const hit = NAV_ITEMS.find(function (item) { return item.key === info.key; });
-                    if (hit) {
+                    if (!hit) {
+                        return;
+                    }
+                    if (props.onNavigate) {
                         setSelected(hit.key);
+                        props.onNavigate(hit.key);
+                    } else {
                         location.href = url(hit.path);
                     }
                 }}
@@ -65,15 +79,16 @@ async function doLogout() {
     }
 }
 
-function Topbar() {
+function Topbar(props) {
     const page = pageInfo();
+    const title = (props.pageKey && pageTitleOf(props.pageKey)) || page.title || '页面';
     const items = [{ key: 'logout', label: '退出登录' }];
     return (
         <Header className="app-header">
             <div className="app-header-title">
                 <Text type="secondary">中后台模板管理系统</Text>
                 <span className="app-header-sep">/</span>
-                <Text strong>{page.title || '页面'}</Text>
+                <Text strong>{title}</Text>
             </div>
             <Dropdown
                 menu={{
@@ -103,9 +118,9 @@ export default function AdminLayout(props) {
             <AntApp>
                 <AppBridge />
                 <Layout style={{ minHeight: '100vh' }}>
-                    <Sidebar />
+                    <Sidebar pageKey={props.pageKey} onNavigate={props.onNavigate} />
                     <Layout>
-                        <Topbar />
+                        <Topbar pageKey={props.pageKey} />
                         <Content className="app-content">{props.children}</Content>
                     </Layout>
                 </Layout>

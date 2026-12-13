@@ -23,6 +23,7 @@
 .app-header-sep { color: #ccc; }
 .app-user-box { cursor: pointer; }
 .app-content { padding: 20px; background: #f5f6fa; }
+.app-page-loading { padding: 140px 0; text-align: center; }
 
 /* ---------- 列表工具栏 ---------- */
 .app-toolbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }

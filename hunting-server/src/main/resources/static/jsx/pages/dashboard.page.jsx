@@ -1,7 +1,13 @@
-/** 仪表盘：统计卡片 + 快捷入口。统计数据由模板内联 window.__PAGE_DATA__ 提供。 */
-import { Card, Col, Row, Statistic } from 'antd';
+/**
+ * 仪表盘页面模块。
+ * 统计数据：直开页面时用模板内联的 window.__PAGE_DATA__ 首屏渲染，
+ * SPA 导航进入时通过 /admin/api/dashboard/stats 接口获取。
+ */
+import { Card, Statistic } from 'antd';
+import { apiFetch } from '../core/http.js';
 import { pageData, url } from '../core/context.js';
-import { bootstrapRender } from './bootstrap.jsx';
+
+const { useState, useEffect } = React;
 
 const QUICK_LINKS = [
     { path: '/admin/tasks', title: '任务管理', desc: '查看任务状态与进度' },
@@ -13,7 +19,21 @@ const QUICK_LINKS = [
 ];
 
 function Dashboard() {
-    const stats = (pageData().stats) || {};
+    const [stats, setStats] = useState((pageData().stats) || {});
+
+    // SPA 局部导航进入时拉取最新统计；失败则保留内联数据
+    useEffect(function () {
+        let alive = true;
+        apiFetch('/admin/api/dashboard/stats').then(function (data) {
+            if (alive && data) {
+                setStats(data);
+            }
+        }).catch(function () {
+            // 保持内联数据或空值，不打扰用户
+        });
+        return function () { alive = false; };
+    }, []);
+
     return (
         <>
             <div className="app-stat-grid">
@@ -55,4 +75,8 @@ function Dashboard() {
     );
 }
 
-bootstrapRender(<Dashboard />);
+export default {
+    render: function () {
+        return <Dashboard />;
+    }
+};

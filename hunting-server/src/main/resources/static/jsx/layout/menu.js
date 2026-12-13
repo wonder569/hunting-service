@@ -25,3 +25,16 @@ export function activeMenuFromPath(pathname) {
     });
     return hit ? hit.key : '';
 }
+
+/** 按 key 查菜单项。 */
+export function navItemOf(key) {
+    return NAV_ITEMS.find(function (item) {
+        return item.key === key;
+    }) || null;
+}
+
+/** 按 key 查页面标题。 */
+export function pageTitleOf(key) {
+    const item = navItemOf(key);
+    return item ? item.label : '';
+}
