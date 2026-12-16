@@ -1,5 +1,5 @@
 server:
-  address: 127.0.0.1
+  address: localhost
   port: 9011
 
 spring:
@@ -17,23 +17,37 @@ spring:
           mcp-endpoint: /mcp
 
 hunting:
+  mcp:
+    # 节点 MCP 端点的 API Key。必须与服务端 t_edge_node.api_key 中的值一致。
+    # 请求头 X-API-Key（也兼容 Authorization: Bearer）。
+    api-key: ${MCP_API_KEY:12345678}
+  jobs:
+    # 已完成异步作业及其结果的保留时间，便于服务端轮询；过期后 job_status 返回 UNKNOWN。
+    result-retention-minutes: ${NODE_JOB_RETENTION_MINUTES:60}
   tools:
-    dir: groovy-tools
-    # 本地文件监听：默认关闭，检测层以 Webhook 为主
-    watch:
-      enabled: false
+    # 节点启动完成后，从中心服务拉取一次全部已启用 Groovy 工具。
+    source:
+      enabled: ${GROOVY_TOOLS_PULL_ENABLED:true}
+      url: ${GROOVY_TOOLS_PULL_URL:http://127.0.0.1:18080/internal/groovy-tools}
+      token: ${GROOVY_TOOLS_PULL_TOKEN:${GROOVY_TOOLS_WEBHOOK_TOKEN:12345678}}
+      connect-timeout-ms: ${GROOVY_TOOLS_PULL_CONNECT_TIMEOUT_MS:2000}
+      read-timeout-ms: ${GROOVY_TOOLS_PULL_READ_TIMEOUT_MS:5000}
     webhook:
       enabled: true
       path: /internal/tools/webhook
       # 请求头 X-Webhook-Token 必须匹配；生产建议用环境变量覆盖
-      token: ${GROOVY_TOOLS_WEBHOOK_TOKEN:change-me}
+      token: ${GROOVY_TOOLS_WEBHOOK_TOKEN:12345678}
     # 被动校验兜底：定时重扫脚本指纹，防止 Webhook 丢失
     poll:
       enabled: true
       interval-ms: 30000
 
 browser:
+  # 所有账号 Profile 固定位于该根目录下，目录名由 accountNumber + channelUrl 派生。
   profile-root: ${user.home}/.hunting
+  # Groovy 页面门面的默认等待超时与轮询间隔。
+  page-timeout-seconds: ${BROWSER_PAGE_TIMEOUT_SECONDS:10}
+  page-poll-interval-ms: ${BROWSER_PAGE_POLL_INTERVAL_MS:200}
   default-browser: "${BROWSER_BINARY:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe}"
   # 优先使用外部配置路径；未配置时从打包资源中提取 ChromeDriver。
   driver-path: ${CHROMEDRIVER_PATH:}

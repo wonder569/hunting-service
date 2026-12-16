@@ -9,10 +9,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class CheckHealth {
-
-
-    @McpTool(name = "hello-check", description = "检测测试")
-    public ResDto hello(){
-        return  ResDto.success("hello!");
+    @McpTool(name = "Health-check", description = "检测测试")
+    public ResDto HealthCheck(){
+        return  ResDto.success("节点可用！");
     }
 }

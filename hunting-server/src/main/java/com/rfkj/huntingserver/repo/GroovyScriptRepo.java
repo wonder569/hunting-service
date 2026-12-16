@@ -9,4 +9,8 @@ import java.util.Optional;
 public interface GroovyScriptRepo extends JpaRepository<GroovyScript, Integer>, JpaSpecificationExecutor<GroovyScript> {
 
     Optional<GroovyScript> findByTitle(String title);
+
+    boolean existsByTitle(String title);
+
+    boolean existsByTitleAndIdNot(String title, Integer id);
 }

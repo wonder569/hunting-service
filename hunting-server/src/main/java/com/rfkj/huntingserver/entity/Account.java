@@ -2,6 +2,7 @@ package com.rfkj.huntingserver.entity;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -31,7 +32,6 @@ public class Account {
     // 账号描述
     private String accountDesc;
 
-
     // 聊天道具数量
     private Integer chatProps;
 
@@ -39,6 +39,7 @@ public class Account {
     private Integer relateChannel;
 
     // 关联的节点
+    @Column(name = "relate_edge_node")
     private Integer relateEdgeNode;
 
 }

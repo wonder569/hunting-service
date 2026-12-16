@@ -7,6 +7,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class HuntingNodeApplication {
 
     public static void main(String[] args) {
+
         SpringApplication.run(HuntingNodeApplication.class, args);
     }
 

@@ -2,6 +2,7 @@ package com.rfkj.huntingserver.entity;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -25,9 +26,11 @@ public class EdgeNode {
     // 节点URL
     private String nodeUrl;
 
+    // 节点 MCP 端点的 API Key：由服务端保存，下发节点调用时放入 X-API-Key 请求头。
+    // 写入只在新增/编辑节点时进行，接口响应中不回传。
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    // 节点Token
-    private String nodeToken;
+    @Column(name = "api_key", length = 255)
+    private String apiKey;
 
     // 节点最后使用时间
     private Date lastActiveTime;

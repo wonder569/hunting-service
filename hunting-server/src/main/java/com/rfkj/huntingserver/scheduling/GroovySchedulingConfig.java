@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @Configuration
 @EnableScheduling
 public class GroovySchedulingConfig {
+
     @Bean
     SchedulerFactoryBeanCustomizer groovySchedulerContext() {
         return factory -> factory.setApplicationContextSchedulerContextKey("applicationContext");

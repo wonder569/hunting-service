@@ -32,3 +32,4 @@ replay_pid*
 
 *.lst
 target
+.npm-cache

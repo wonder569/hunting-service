@@ -6,7 +6,6 @@ import com.rfkj.huntingserver.entity.Channel;
 import com.rfkj.huntingserver.entity.EdgeNode;
 import com.rfkj.huntingserver.entity.GroovyScript;
 import com.rfkj.huntingserver.entity.Task;
-import com.rfkj.huntingserver.event.GroovyScriptChangedEvent;
 import com.rfkj.huntingserver.entity.User;
 import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.CandidateRepo;
@@ -18,7 +17,6 @@ import com.rfkj.huntingserver.repo.UserRepo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,7 +41,6 @@ public class DataInitializer implements CommandLineRunner {
     private final TaskRepo taskRepo;
     private final CandidateRepo candidateRepo;
     private final GroovyScriptRepo groovyScriptRepo;
-    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -69,21 +66,26 @@ public class DataInitializer implements CommandLineRunner {
 
     private void seedDemoData() {
         if (channelRepo.count() == 0) {
-            channelRepo.save(channel("BOSS直聘", "https://www.zhipin.com", "PASSWORD", 9, "主渠道，覆盖互联网岗位"));
-            channelRepo.save(channel("猎聘", "https://www.liepin.com", "PASSWORD", 7, "中高端岗位"));
-            channelRepo.save(channel("脉脉", "https://maimai.cn", "QR_CODE", 5, "社交渠道，用于补量"));
+            channelRepo.save(channel("BOSS直聘", "https://www.zhipin.com", "密码", 9, "主渠道，覆盖互联网岗位"));
+            channelRepo.save(channel("猎聘", "https://www.liepin.com", "密码", 7, "中高端岗位"));
+            channelRepo.save(channel("脉脉", "https://maimai.cn", "扫码", 5, "社交渠道，用于补量"));
         }
         if (edgeNodeRepo.count() == 0) {
             edgeNodeRepo.save(node("华东节点-01", "http://10.0.0.11:9100", "token-east-01"));
             edgeNodeRepo.save(node("华南节点-01", "http://10.0.0.12:9100", "token-south-01"));
         }
         if (accountRepo.count() == 0) {
-            Channel boss = channelRepo.findAll().stream().findFirst().orElse(null);
+            Channel boss = channelRepo.findAll().stream()
+                    .filter(channel -> "BOSS直聘".equals(channel.getChannelName())).findFirst().orElse(null);
+            Channel liepin = channelRepo.findAll().stream()
+                    .filter(channel -> "猎聘".equals(channel.getChannelName())).findFirst().orElse(null);
             EdgeNode node = edgeNodeRepo.findAll().stream().findFirst().orElse(null);
             accountRepo.save(account("boss_demo_01", "演示账号一", "BOSS 渠道采集账号", 3,
                     boss == null ? null : boss.getId(), node == null ? null : node.getId()));
+            accountRepo.save(account("boss_demo_02", "演示账号三", "BOSS 渠道备用采集账号", 1,
+                    boss == null ? null : boss.getId(), node == null ? null : node.getId()));
             accountRepo.save(account("liepin_demo_01", "演示账号二", "猎聘渠道采集账号", 0,
-                    boss == null ? null : boss.getId(), null));
+                    liepin == null ? null : liepin.getId(), node == null ? null : node.getId()));
         }
         if (taskRepo.count() == 0) {
             taskRepo.save(task("trace-20261209-0001", "task-1001", "COLLECT", "RUNNING", 50, 18, 6));
@@ -101,15 +103,12 @@ public class DataInitializer implements CommandLineRunner {
     }
 
     /**
-     * Seed small, self-contained Selenium examples that are useful for validating the
-     * database -> webhook -> hunting-node MCP tool pipeline.  Existing records are never
-     * overwritten, so editing a demo tool in the admin page is safe across restarts.
+     * Seed small, self-contained Selenium examples for validating MCP tool loading.
+     * Existing records are never overwritten, so editing a demo tool in the admin page
+     * is safe across restarts.
      */
     private void seedGroovyTools() {
-        seedGroovyTool("百度关键词搜索", "使用 Selenium 4 打开百度并提取搜索结果标题、链接和摘要",
-                "1.1", baiduSearchScript());
-        seedGroovyTool("百度图片检索", "使用 Selenium 4 打开百度图片并提取图片地址和标题",
-                "1.1", baiduImageSearchScript());
+
     }
 
     private void seedGroovyTool(String title, String description, String version, String content) {
@@ -126,9 +125,6 @@ public class DataInitializer implements CommandLineRunner {
                 existing = groovyScriptRepo.save(existing);
                 log.info("已迁移 Groovy Selenium 工具到 {}: {}", version, title);
             }
-            // 即使脚本已经存在，也在每次服务启动时发出同步事件，确保 node 重启/丢失文件后能够恢复。
-            eventPublisher.publishEvent(new GroovyScriptChangedEvent(
-                    GroovyScriptChangedEvent.CHANGE, existing.getId(), existing.getTitle(), existing.getMd5()));
             return;
         }
         GroovyScript script = new GroovyScript();
@@ -138,9 +134,7 @@ public class DataInitializer implements CommandLineRunner {
         script.setActivated("Y");
         script.setScriptContent(content);
         script.setMd5(md5(content));
-        GroovyScript saved = groovyScriptRepo.save(script);
-        eventPublisher.publishEvent(new GroovyScriptChangedEvent(
-                GroovyScriptChangedEvent.ADD, saved.getId(), saved.getTitle(), saved.getMd5()));
+        groovyScriptRepo.save(script);
         log.info("已初始化 Groovy Selenium 工具: {}", title);
     }
 
@@ -318,7 +312,7 @@ public class DataInitializer implements CommandLineRunner {
         EdgeNode node = new EdgeNode();
         node.setNodeName(name);
         node.setNodeUrl(url);
-        node.setNodeToken(token);
+        node.setApiKey(token);
         node.setLastActiveTime(new Date());
         return node;
     }

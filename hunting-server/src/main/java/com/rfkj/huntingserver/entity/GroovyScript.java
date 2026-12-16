@@ -27,6 +27,7 @@ public class GroovyScript {
     private String title;
 
     // 描述
+    @Column(length = 1000)
     private String description;
 
     // MD5 值
@@ -38,7 +39,6 @@ public class GroovyScript {
     // 是否激活
     private String activated;
 
-    // 脚本内容：Groovy 工具可能包含较长的 Selenium 逻辑，使用 LONGTEXT 避免 TEXT/VARCHAR 截断。
     @Lob
     @Column(columnDefinition = "LONGTEXT")
     private String scriptContent;

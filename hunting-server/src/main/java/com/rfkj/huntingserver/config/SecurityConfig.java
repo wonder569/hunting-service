@@ -1,24 +1,55 @@
 package com.rfkj.huntingserver.config;
 
-
 import com.rfkj.huntingserver.repo.UserRepo;
+import com.rfkj.huntingserver.security.JsonLoginFilter;
+import com.rfkj.huntingserver.security.JwtAuthenticationFilter;
+import com.rfkj.huntingserver.security.JwtProperties;
+import com.rfkj.huntingserver.security.JwtTokenService;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.NoOpPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 安全配置：JSON 登录 + Bearer JWT，无状态。
+ *
+ * <ul>
+ *   <li>POST /api/login，请求体 {"username":"...","password":"..."}，成功返回 JSON 访问令牌；</li>
+ *   <li>其余接口通过 Authorization: Bearer &lt;token&gt; 认证；</li>
+ *   <li>认证失败统一返回 JSON，不再跳转登录页。</li>
+ * </ul>
+ */
 @Configuration
 @EnableWebSecurity
+@EnableConfigurationProperties(JwtProperties.class)
 public class SecurityConfig {
-
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -47,38 +78,93 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    AjaxAuthenticationEntryPoint authenticationEntryPoint,
-                                                   LoginSuccessHandler loginSuccessHandler) throws Exception {
+                                                   AuthenticationManager authenticationManager,
+                                                   UserDetailsService userDetailsService,
+                                                   JwtTokenService jwtTokenService,
+                                                   JsonMapper jsonMapper) throws Exception {
+        JsonLoginFilter jsonLoginFilter = jsonLoginFilter(authenticationManager, jwtTokenService, jsonMapper);
+        JwtAuthenticationFilter jwtAuthenticationFilter =
+                new JwtAuthenticationFilter(jwtTokenService, userDetailsService);
+
         http
-                // 未认证：页面请求跳登录页，局部刷新/AJAX 返回 401
+                // 纯 JSON API：不使用表单登录与 CSRF，也不创建服务端会话
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // 未认证：返回 401 JSON
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(authenticationEntryPoint))
                 // 授权配置
                 .authorizeHttpRequests(auth -> auth
-                        // 放行登录页面、静态资源、错误页面
-                        .requestMatchers("/login", "/css/**", "/js/**", "/images/**", "/img/**",
-                                "/vendor/**", "/jsx/**", "/*.css", "/*.js", "/favicon.ico", "/error").permitAll()
-                        // 其他所有请求都需要认证
+                        // 预检请求直接放行
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        // 放行 JSON 登录接口、节点启动拉取接口与错误页面；拉取接口自行校验 X-Webhook-Token
+                        .requestMatchers(JsonLoginFilter.LOGIN_URL, "/internal/groovy-tools", "/error").permitAll()
+                        // 其他所有请求都需要携带有效的 Bearer 令牌
                         .anyRequest().authenticated()
                 )
-                // 表单登录配置
-                .formLogin(form -> form
-                        .loginPage("/login") // 自定义登录页路径
-                        .loginProcessingUrl("/doLogin") // 登录表单提交的处理URL (默认是 /login)
-                        .failureUrl("/login?error") // 登录失败后跳转的页面
-                        // 登录成功：优先回 redirect 参数，其次 saved request，最后 /admin/dashboard
-                        // 注意不要再调用 defaultSuccessUrl，否则会覆盖该 successHandler
-                        .successHandler(loginSuccessHandler)
-                        .usernameParameter("username") // 表单中用户名字段的名称
-                        .passwordParameter("password") // 表单中密码字段的名称
-                        .permitAll() // 允许所有用户访问登录相关接口
-                )
-                // 登出配置
-                .logout(logout -> logout
-                        .logoutUrl("/logout")
-                        .logoutSuccessUrl("/login?logout")
-                        .permitAll()
-                );
+                // 先解析 Bearer 令牌，再处理 JSON 登录
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(jsonLoginFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
+    }
+
+    /**
+     * JSON 登录过滤器：成功返回访问令牌，失败返回错误说明，均为 JSON。
+     */
+    private static JsonLoginFilter jsonLoginFilter(AuthenticationManager authenticationManager,
+                                                   JwtTokenService jwtTokenService,
+                                                   JsonMapper jsonMapper) {
+        JsonLoginFilter filter = new JsonLoginFilter(jsonMapper);
+        filter.setAuthenticationManager(authenticationManager);
+        filter.setAuthenticationSuccessHandler((request, response, authentication) ->
+                writeLoginSuccess(jsonMapper, response, jwtTokenService, authentication));
+        filter.setAuthenticationFailureHandler((request, response, exception) ->
+                writeLoginFailure(jsonMapper, response, exception));
+        filter.afterPropertiesSet();
+        return filter;
+    }
+
+    private static void writeLoginSuccess(JsonMapper jsonMapper,
+                                          HttpServletResponse response,
+                                          JwtTokenService jwtTokenService,
+                                          Authentication authentication) throws IOException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", HttpStatus.OK.value());
+        body.put("message", "登录成功");
+        body.put("username", authentication.getName());
+        body.put("accessToken", jwtTokenService.issue(authentication.getName()));
+        body.put("tokenType", "Bearer");
+        body.put("expiresIn", jwtTokenService.expirationSeconds());
+        writeJson(jsonMapper, response, HttpStatus.OK, body);
+    }
+
+    private static void writeLoginFailure(JsonMapper jsonMapper,
+                                          HttpServletResponse response,
+                                          AuthenticationException exception) throws IOException {
+        HttpStatus status = HttpStatus.UNAUTHORIZED;
+        String message = "用户名或密码错误";
+        if (exception instanceof JsonLoginFilter.InvalidLoginRequestException) {
+            status = HttpStatus.BAD_REQUEST;
+            message = "登录请求格式不正确，请提交 JSON 请求体 {\"username\":\"...\",\"password\":\"...\"}";
+        } else if (exception instanceof DisabledException) {
+            message = "账号已被禁用，请联系管理员";
+        } else if (exception instanceof LockedException) {
+            message = "账号已被锁定，请联系管理员";
+        } else if (exception instanceof InternalAuthenticationServiceException) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+            message = "认证服务暂时不可用，请稍后重试";
+        }
+        writeJson(jsonMapper, response, status, Map.of("code", status.value(), "message", message));
+    }
+
+    private static void writeJson(JsonMapper jsonMapper,
+                                  HttpServletResponse response,
+                                  HttpStatus status,
+                                  Map<String, Object> body) throws IOException {
+        response.setStatus(status.value());
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        jsonMapper.writeValue(response.getOutputStream(), body);
     }
 
 }

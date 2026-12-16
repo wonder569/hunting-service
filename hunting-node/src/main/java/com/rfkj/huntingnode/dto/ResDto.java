@@ -1,6 +1,5 @@
 package com.rfkj.huntingnode.dto;
 
-import com.rfkj.huntingnode.exception.ErrorCode;
 import lombok.Data;
 
 @Data

@@ -7,39 +7,79 @@ import groovy.lang.GroovyClassLoader;
 import groovy.lang.Script;
 import org.codehaus.groovy.runtime.InvokerHelper;
 import org.springframework.stereotype.Component;
+
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Writer;
 import java.util.Map;
 
-/** Database source is compiled in memory; scripts are trusted administrator code, NOT sandboxed. */
+/**
+ * 数据库中的 Groovy 定时任务在内存中编译执行。
+ * 脚本是受信任的管理员代码，不做沙箱隔离。
+ */
 @Component
 public class GroovyEngine {
-    private final ObjectMapper mapper = new ObjectMapper();
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
     public Map<String, Object> parseParams(String json) {
         try {
-            Map<String, Object> result = mapper.readValue(json == null || json.isBlank() ? "{}" : json, new TypeReference<>() { });
-            if (result == null) throw new IllegalArgumentException("参数不能为 null");
+            Map<String, Object> result = objectMapper.readValue(
+                    json == null || json.isBlank() ? "{}" : json,
+                    new TypeReference<>() {
+                    });
+            if (result == null) {
+                throw new IllegalArgumentException("参数不能为 null");
+            }
             return result;
-        } catch (Exception e) { throw new IllegalArgumentException("参数必须为 JSON 对象", e); }
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("参数必须是 JSON 对象", e);
+        }
     }
+
     public void validate(String source) {
-        if (source == null || source.isBlank()) throw new IllegalArgumentException("Groovy 脚本不能为空");
-        try (var loader = new GroovyClassLoader(getClass().getClassLoader())) {
+        if (source == null || source.isBlank()) {
+            throw new IllegalArgumentException("Groovy 脚本不能为空");
+        }
+        try (GroovyClassLoader loader = new GroovyClassLoader(getClass().getClassLoader())) {
             Class<?> type = loader.parseClass(source, "ScheduledTask.groovy");
-            if (!Script.class.isAssignableFrom(type)) throw new IllegalArgumentException("请输入可执行 Groovy 脚本，而非单独的类定义");
-        } catch (IOException e) { throw new IllegalStateException(e); }
+            if (!Script.class.isAssignableFrom(type)) {
+                throw new IllegalArgumentException("请输入可执行的 Groovy 脚本，不能只有类定义");
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Groovy 脚本编译失败", e);
+        }
     }
-    public Object execute(ScheduledGroovyTask task, TaskMcpClients clients, Writer output) throws Exception {
+
+    /**
+     * 执行定时任务脚本。environment 中的对象会直接成为 Groovy 变量，
+     * 由调用方决定暴露哪些 MCP/任务结果/服务能力。
+     */
+    public Object execute(ScheduledTask task,
+                          Map<String, Object> environment,
+                          Writer output) throws Exception {
         Binding binding = new Binding();
-        binding.setVariable("mcpClient", clients);
-        binding.setVariable("mcpClients", clients);
+        if (environment != null) {
+            environment.forEach((name, value) -> {
+                if (name != null && !name.isBlank()) {
+                    binding.setVariable(name, value);
+                }
+            });
+        }
+        // params/task/out 是执行引擎保留变量，不允许被调用方覆盖。
         binding.setVariable("params", parseParams(task.getParamsJson()));
         binding.setVariable("task", Map.of("id", task.getId(), "title", task.getTitle()));
-        binding.setVariable("out", new PrintWriter(output, true));
-        try (var loader = new GroovyClassLoader(getClass().getClassLoader())) {
+        PrintWriter out = new PrintWriter(output, true);
+        binding.setVariable("out", out);
+        try (GroovyClassLoader loader = new GroovyClassLoader(getClass().getClassLoader())) {
             Class<?> type = loader.parseClass(task.getScriptContent(), "Task" + task.getId() + ".groovy");
-            return InvokerHelper.createScript(type, binding).run();
+            try {
+                return InvokerHelper.createScript(type, binding).run();
+            } finally {
+                out.flush();
+            }
         }
     }
 }

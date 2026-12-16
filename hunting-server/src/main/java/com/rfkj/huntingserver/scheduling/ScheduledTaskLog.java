@@ -1,24 +1,49 @@
 package com.rfkj.huntingserver.scheduling;
 
-import jakarta.persistence.*;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Lob;
+import jakarta.persistence.Table;
 import lombok.Data;
+
 import java.time.Instant;
 
 @Entity
-@Table(name = "t_scheduled_task_log", indexes = @Index(name = "idx_task_log_task", columnList = "taskId,id"))
+@Table(name = "t_scheduled_task_log")
 @Data
 public class ScheduledTaskLog {
-    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
     private Integer taskId;
+
+    @Column(length = 120)
     private String taskTitle;
+
+    /** CRON / MANUAL */
+    @Column(length = 20)
     private String triggerType;
+
+    /** RUNNING / SUCCESS / FAILED */
+    @Column(length = 20)
     private String status;
+
     private Instant startedAt;
+
     private Instant finishedAt;
+
     private Long durationMs;
-    @Lob @Column(columnDefinition = "LONGTEXT")
+
+    @Lob
+    @Column(columnDefinition = "LONGTEXT")
     private String output;
-    @Lob @Column(columnDefinition = "LONGTEXT")
+
+    @Lob
+    @Column(columnDefinition = "LONGTEXT")
     private String errorMessage;
 }

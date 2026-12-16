@@ -1,0 +1,537 @@
+<template>
+  <div class="tools-list">
+    <div class="tools-head">
+      <div>
+        <div class="tools-title">{{ nodeLabel }} · Tools</div>
+        <div class="tools-subtitle">{{ nodeUrl || '节点 URL 未配置' }}</div>
+      </div>
+      <div class="tools-actions">
+        <el-button :disabled="!nodeId" :loading="toolsLoading" @click="loadTools">刷新节点工具</el-button>
+        <el-button
+          type="primary"
+          :disabled="!nodeId"
+          :loading="syncing"
+          @click="syncScriptsToNode"
+        >
+          同步脚本到节点
+        </el-button>
+      </div>
+    </div>
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="节点已注册工具" name="node">
+        <div class="pane-head">
+          <span>节点实时返回的 MCP 工具：{{ nodeTools.length }} 个</span>
+          <span v-if="toolsFetchedAt" class="muted">读取时间：{{ formatTime(toolsFetchedAt) }}</span>
+        </div>
+        <el-alert
+          v-if="toolsError"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="toolsError"
+          class="tools-note"
+        />
+        <div v-if="toolsError" class="tools-error-hint">
+          请确认节点进程已启动、节点 URL 指向节点根地址（默认 http://127.0.0.1:9011），且服务端保存的 API Key 与节点
+          MCP_API_KEY 一致。
+        </div>
+        <el-table v-loading="toolsLoading" :data="nodeTools" border stripe style="width: 100%">
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <pre class="tool-schema">{{ prettySchema(row.inputSchema) }}</pre>
+            </template>
+          </el-table-column>
+          <el-table-column prop="name" label="工具名" min-width="170" />
+          <el-table-column prop="title" label="标题" min-width="150" />
+          <el-table-column prop="description" label="描述" min-width="240" show-overflow-tooltip />
+          <el-table-column label="类型" width="100">
+            <template #default="{ row }">
+              <el-tag :type="row.system ? 'info' : 'success'" effect="plain">
+                {{ row.system ? '系统工具' : '脚本工具' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="工具脚本库" name="scripts">
+        <div class="script-toolbar">
+          <el-input
+            v-model="titleFilter"
+            clearable
+            placeholder="脚本标题"
+            style="width: 200px"
+            @keyup.enter="handleScriptQuery"
+          />
+          <el-select v-model="activatedFilter" clearable placeholder="状态" style="width: 120px">
+            <el-option label="启用" value="Y" />
+            <el-option label="停用" value="N" />
+          </el-select>
+          <el-button type="primary" @click="handleScriptQuery">查询</el-button>
+          <el-button @click="handleScriptReset">重置</el-button>
+          <el-button type="primary" plain @click="openCreate">新建工具脚本</el-button>
+        </div>
+        <el-table v-loading="scriptsLoading" :data="scripts" border stripe style="width: 100%">
+          <el-table-column prop="title" label="脚本标题" min-width="180" />
+          <el-table-column prop="version" label="版本" width="80" />
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag :type="row.activated === 'Y' ? 'success' : 'info'">
+                {{ row.activated === 'Y' ? '启用' : '停用' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="MD5" width="110">
+            <template #default="{ row }">{{ shortMd5(row.md5) }}</template>
+          </el-table-column>
+          <el-table-column prop="description" label="描述" min-width="220" show-overflow-tooltip />
+          <el-table-column label="操作" width="190">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openEdit(row as GroovyScriptListItem)">编辑</el-button>
+              <el-button link type="primary" @click="toggleScript(row as GroovyScriptListItem)">
+                {{ row.activated === 'Y' ? '停用' : '启用' }}
+              </el-button>
+              <el-button link type="danger" @click="removeScript(row as GroovyScriptListItem)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="pagination-wrap">
+          <el-pagination
+            background
+            layout="total, sizes, prev, pager, next"
+            :total="scriptPageData.total"
+            :page-size="scriptPageData.pageSize"
+            :page-sizes="[10, 20, 50]"
+            :current-page="scriptPageData.pageIndex"
+            @current-change="handleScriptPageChange"
+            @size-change="handleScriptSizeChange"
+          />
+        </div>
+      </el-tab-pane>
+    </el-tabs>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="960px" top="3vh" destroy-on-close>
+      <div v-loading="dialogLoading">
+        <div class="muted script-hint">
+          脚本最后必须返回包含 name / description / inputSchema / handler 的 Map；name 是节点 MCP 工具名。
+          编辑器支持 Groovy 语法高亮、行号、括号匹配、搜索、折叠与 Tab 缩进。
+        </div>
+        <AppForm ref="formRef" :form-items="formItems" :form-data="formData" />
+        <div class="editor-label">Groovy 脚本 <span class="required">*</span></div>
+        <GroovyCodeEditor
+          v-model="scriptContent"
+          height="420px"
+          placeholder="在这里编写 Groovy 工具脚本..."
+        />
+      </div>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitScript">
+          {{ editingId === null ? '创建' : '保存' }}
+        </el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import AppForm from '@/components/AppForm.vue'
+import GroovyCodeEditor from '@/components/GroovyCodeEditor.vue'
+import type { FormItem, PageData } from '@/components/types'
+import { getApiErrorMessage } from '@/services/crud'
+import type { EdgeNode } from '@/services/edgeNodes'
+import { queryNodeTools, syncNodeTools, type NodeToolItem } from '@/services/edgeNodes'
+import {
+  createGroovyScript,
+  deleteGroovyScript,
+  getGroovyScript,
+  queryGroovyScriptPage,
+  toggleGroovyScript,
+  updateGroovyScript,
+  type GroovyScriptForm,
+  type GroovyScriptListItem,
+} from '@/services/groovyScripts'
+
+const props = defineProps<{ nodeInfo: Partial<EdgeNode> }>()
+
+const nodeId = computed<number | undefined>(() =>
+  typeof props.nodeInfo?.id === 'number' ? props.nodeInfo.id : undefined,
+)
+const nodeLabel = computed(() => props.nodeInfo?.nodeName?.trim() || '节点')
+const nodeUrl = computed(() => props.nodeInfo?.nodeUrl?.trim() || '')
+
+const activeTab = ref<'node' | 'scripts'>('node')
+const nodeTools = ref<NodeToolItem[]>([])
+const toolsLoading = ref(false)
+const toolsError = ref('')
+const toolsFetchedAt = ref('')
+const syncing = ref(false)
+
+const scripts = ref<GroovyScriptListItem[]>([])
+const scriptsLoading = ref(false)
+const scriptPageData = reactive<PageData>({ total: 0, pageIndex: 1, pageSize: 10 })
+const titleFilter = ref('')
+const activatedFilter = ref('')
+
+const dialogVisible = ref(false)
+const dialogLoading = ref(false)
+const saving = ref(false)
+const editingId = ref<number | null>(null)
+const formRef = ref()
+const formData = ref<GroovyScriptForm>(emptyForm())
+const scriptContent = ref('')
+const dialogTitle = computed(() => (editingId.value === null ? '新建工具脚本' : '编辑工具脚本'))
+
+const formItems: FormItem[] = [
+  { prop: 'title', label: '脚本标题', type: 'input', required: true, placeholder: '例如：BOSS 关键词搜索' },
+  { prop: 'version', label: '版本号', type: 'input', required: true, placeholder: '1.0' },
+  {
+    prop: 'activated',
+    label: '状态',
+    type: 'select',
+    required: true,
+    options: [
+      { label: '启用', value: 'Y' },
+      { label: '停用', value: 'N' },
+    ],
+  },
+  { prop: 'description', label: '描述', type: 'textarea', rows: 2, wide: true },
+]
+
+function defaultScript() {
+  const suffix = Date.now().toString().slice(-6)
+  return `return [
+    name: 'new-tool-${suffix}',
+    description: '新节点工具',
+    inputSchema: [
+        type: 'object',
+        properties: [
+            keyword: [type: 'string', description: '关键词']
+        ],
+        required: ['keyword']
+    ],
+    handler: { Map args ->
+        return [ok: true, data: [keyword: args.keyword]]
+    }
+]`
+}
+
+function emptyForm(): GroovyScriptForm {
+  return {
+    title: '',
+    description: '',
+    version: '1.0',
+    activated: 'Y',
+  }
+}
+
+watch(
+  nodeId,
+  (id) => {
+    nodeTools.value = []
+    toolsError.value = ''
+    toolsFetchedAt.value = ''
+    scripts.value = []
+    scriptPageData.total = 0
+    if (id === undefined) return
+    activeTab.value = 'node'
+    void loadTools()
+    void loadScripts(1)
+  },
+  { immediate: true },
+)
+
+async function loadTools() {
+  if (nodeId.value === undefined) return
+  toolsLoading.value = true
+  toolsError.value = ''
+  try {
+    const res = await queryNodeTools(nodeId.value)
+    nodeTools.value = res.data.tools
+    toolsFetchedAt.value = res.data.fetchedAt || ''
+  } catch (error) {
+    nodeTools.value = []
+    toolsFetchedAt.value = ''
+    toolsError.value = getApiErrorMessage(error, '读取节点工具失败')
+  } finally {
+    toolsLoading.value = false
+  }
+}
+
+async function loadScripts(pageIndex = scriptPageData.pageIndex) {
+  scriptsLoading.value = true
+  try {
+    const res = await queryGroovyScriptPage({
+      title: titleFilter.value || undefined,
+      activated: activatedFilter.value || undefined,
+      pageIndex,
+      pageSize: scriptPageData.pageSize,
+    })
+    scripts.value = res.data.items
+    scriptPageData.total = res.data.total
+    scriptPageData.pageIndex = res.data.page
+    scriptPageData.pageSize = res.data.pageSize
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '工具脚本加载失败'))
+  } finally {
+    scriptsLoading.value = false
+  }
+}
+
+function handleScriptQuery() {
+  scriptPageData.pageIndex = 1
+  void loadScripts(1)
+}
+
+function handleScriptReset() {
+  titleFilter.value = ''
+  activatedFilter.value = ''
+  scriptPageData.pageIndex = 1
+  void loadScripts(1)
+}
+
+function handleScriptPageChange(page: number) {
+  scriptPageData.pageIndex = page
+  void loadScripts(page)
+}
+
+function handleScriptSizeChange(size: number) {
+  scriptPageData.pageSize = size
+  scriptPageData.pageIndex = 1
+  void loadScripts(1)
+}
+
+function openCreate() {
+  editingId.value = null
+  dialogLoading.value = false
+  formData.value = emptyForm()
+  scriptContent.value = defaultScript()
+  dialogVisible.value = true
+}
+
+async function openEdit(row: GroovyScriptListItem) {
+  if (typeof row.id !== 'number') return
+  editingId.value = row.id
+  formData.value = emptyForm()
+  scriptContent.value = ''
+  dialogVisible.value = true
+  dialogLoading.value = true
+  try {
+    const res = await getGroovyScript(row.id)
+    formData.value = {
+      title: res.data.title,
+      description: res.data.description ?? '',
+      version: res.data.version ?? '1.0',
+      activated: res.data.activated ?? 'Y',
+    }
+    scriptContent.value = res.data.scriptContent ?? ''
+  } catch (error) {
+    dialogVisible.value = false
+    ElMessage.error(getApiErrorMessage(error, '工具脚本详情加载失败'))
+  } finally {
+    dialogLoading.value = false
+  }
+}
+
+async function submitScript() {
+  const data = await formRef.value.submitForm().catch(() => undefined)
+  if (!data || typeof data !== 'object') return
+  const form = data as GroovyScriptForm
+  if (!scriptContent.value.trim()) {
+    ElMessage.warning('Groovy 脚本正文不能为空')
+    return
+  }
+  const payload: GroovyScriptForm = {
+    title: form.title,
+    description: form.description ?? '',
+    version: form.version ?? '1.0',
+    activated: form.activated ?? 'Y',
+    scriptContent: scriptContent.value,
+  }
+  saving.value = true
+  try {
+    if (editingId.value === null) {
+      await createGroovyScript(payload)
+      ElMessage.success('工具脚本已创建，后台正在同步到节点')
+    } else {
+      await updateGroovyScript(editingId.value, payload)
+      ElMessage.success('工具脚本已保存，后台正在同步到节点')
+    }
+    dialogVisible.value = false
+    await loadScripts(scriptPageData.pageIndex)
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggleScript(row: GroovyScriptListItem) {
+  if (typeof row.id !== 'number') return
+  try {
+    await toggleGroovyScript(row.id)
+    ElMessage.success(row.activated === 'Y' ? '工具脚本已停用' : '工具脚本已启用')
+    await loadScripts(scriptPageData.pageIndex)
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error))
+  }
+}
+
+async function removeScript(row: GroovyScriptListItem) {
+  if (typeof row.id !== 'number') return
+  try {
+    await ElMessageBox.confirm(`确定删除工具脚本“${row.title}”吗？`, '删除确认', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+    await deleteGroovyScript(row.id)
+    ElMessage.success('工具脚本已删除')
+    await loadScripts(scriptPageData.pageIndex)
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(getApiErrorMessage(error))
+  }
+}
+
+async function syncScriptsToNode() {
+  if (nodeId.value === undefined) return
+  syncing.value = true
+  try {
+    const res = await syncNodeTools(nodeId.value)
+    if (res.data.success) {
+      ElMessage.success(res.data.message || '工具脚本已同步到节点')
+    } else {
+      ElMessage.error(res.data.message || '工具脚本同步失败')
+    }
+    await loadTools()
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '工具脚本同步失败'))
+  } finally {
+    syncing.value = false
+  }
+}
+
+function prettySchema(schema: Record<string, unknown> | null | undefined) {
+  if (schema === null || schema === undefined) return '（该工具未定义参数）'
+  try {
+    return JSON.stringify(schema, null, 2)
+  } catch {
+    return String(schema)
+  }
+}
+
+function shortMd5(value?: string | null) {
+  return value ? value.slice(0, 10) : '—'
+}
+
+function formatTime(value?: string) {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+}
+</script>
+
+<style scoped>
+.tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tools-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.tools-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #273043;
+}
+
+.tools-subtitle {
+  margin-top: 4px;
+  color: #8a93a6;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.tools-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tools-note {
+  margin-bottom: 4px;
+}
+
+.tools-error-hint {
+  margin-bottom: 10px;
+  color: #b45309;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.pane-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  color: #5b6477;
+  font-size: 13px;
+}
+
+.muted {
+  color: #8a93a6;
+  font-size: 12px;
+}
+
+.tool-schema {
+  margin: 0;
+  padding: 10px 14px;
+  max-height: 260px;
+  overflow: auto;
+  background: #f7f8fa;
+  border-radius: 4px;
+  color: #344054;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.script-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.script-hint {
+  margin-bottom: 12px;
+  line-height: 1.6;
+}
+
+.editor-label {
+  margin: 14px 0 8px;
+  color: #606266;
+  font-size: 14px;
+}
+
+.editor-label .required {
+  margin-left: 2px;
+  color: var(--el-color-danger);
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+</style>
