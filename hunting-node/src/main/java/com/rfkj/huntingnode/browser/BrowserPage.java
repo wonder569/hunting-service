@@ -15,6 +15,9 @@ public interface BrowserPage {
 
     void type(String selector, String text);
 
+    /** 向元素追加文本（不清空原内容），供逐字符拟人输入使用。 */
+    void appendText(String selector, String text);
+
     void clear(String selector);
 
     void press(String selector, String key);

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "app.scheduler")
 public class GroovySchedulerProperties {
 
-    private int mcpRequestTimeoutSeconds = 60;
+    private int mcpRequestTimeoutSeconds = 600;
 
     private int mcpInitializationTimeoutSeconds = 10;
 

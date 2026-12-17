@@ -24,6 +24,12 @@ hunting:
   jobs:
     # 已完成异步作业及其结果的保留时间，便于服务端轮询；过期后 job_status 返回 UNKNOWN。
     result-retention-minutes: ${NODE_JOB_RETENTION_MINUTES:60}
+  files:
+    # 简历文件下载目录与上传到 hunting-server 的接口地址（节点 API Key 复用 hunting.mcp.api-key）。
+    upload-url: ${HUNTING_SERVER_UPLOAD_URL:http://127.0.0.1:18080/internal/resume-files}
+    max-file-size-mb: ${HUNTING_RESUME_MAX_MB:20}
+    connect-timeout-ms: ${HUNTING_UPLOAD_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${HUNTING_UPLOAD_READ_TIMEOUT_MS:30000}
   tools:
     # 节点启动完成后，从中心服务拉取一次全部已启用 Groovy 工具。
     source:
@@ -48,6 +54,8 @@ browser:
   # Groovy 页面门面的默认等待超时与轮询间隔。
   page-timeout-seconds: ${BROWSER_PAGE_TIMEOUT_SECONDS:10}
   page-poll-interval-ms: ${BROWSER_PAGE_POLL_INTERVAL_MS:200}
+  # 浏览器下载目录（简历文件下载与 FileManage 监听共用）
+  download-dir: ${BROWSER_DOWNLOAD_DIR:${user.home}/.hunting-downloads}
   default-browser: "${BROWSER_BINARY:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe}"
   # 优先使用外部配置路径；未配置时从打包资源中提取 ChromeDriver。
   driver-path: ${CHROMEDRIVER_PATH:}

@@ -9,6 +9,9 @@ import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -208,6 +212,58 @@ class ToolRegistryTest {
                 }
             ]
             """;
+
+    @Test
+    void zhaopinSearchScriptIteratesCardsAndConfirmsResumeDownload() throws Exception {
+        BrowserAutomation automation = mock(BrowserAutomation.class);
+        BrowserSession session = mock(BrowserSession.class);
+        BrowserPage page = mock(BrowserPage.class);
+        when(session.page()).thenReturn(page);
+        when(automation.withSession(any(), any(), any())).thenAnswer(invocation -> {
+            Function<BrowserSession, Object> action = invocation.getArgument(2);
+            return action.apply(session);
+        });
+
+        String cardSelector = ".search-result .search-resume-list .resume-item__content.resume-card-exp";
+        String previewSelector = ".km-modal__body .new-shortcut-resume--wrapper";
+        String saveButton = ".new-resume-sidebar__actions-operate .resume-button.position-r";
+        String saveModal = ".km-modal__wrapper.save-resume";
+
+        PageElement card1 = mock(PageElement.class);
+        PageElement card2 = mock(PageElement.class);
+        when(card1.text()).thenReturn("张三 Java 5年");
+        when(card2.text()).thenReturn("李四 Java 3年");
+        when(page.currentUrl()).thenReturn("https://rd6.zhaopin.com/");
+        when(page.elements(cardSelector)).thenReturn(List.of(card1, card2));
+        when(page.visible(anyString())).thenReturn(true);
+        when(page.visible(previewSelector)).thenReturn(true, false, true, false);
+        when(page.visible(saveModal)).thenReturn(true, false, true, false);
+
+        ToolRegistry registryWithBrowser = new ToolRegistry(compiler,
+                Map.of("browserManage", new BrowserManage(automation, null)));
+        String script = Files.readString(Path.of("..", "docs", "demo", "zhaopin_search_candidate.groovy"),
+                StandardCharsets.UTF_8);
+        registryWithBrowser.register(def("zhaopin-search", script));
+
+        McpSchema.CallToolResult result = registryWithBrowser.dispatch(
+                new McpSchema.CallToolRequest("zhaopin-search",
+                        Map.of("account", "13569829700", "keyword", "Java")));
+        assertFalse(result.isError(), () -> String.valueOf(result.content()));
+        String text = result.content().toString();
+        assertTrue(text.contains("张三 Java 5年"), text);
+        assertTrue(text.contains("李四 Java 3年"), text);
+        assertTrue(text.contains("saved"), text);
+
+        verify(page).open("https://rd6.zhaopin.com");
+        verify(page).click("a[href='/app/search']");
+        verify(page).type(".keyword-input-tag-item-input__input", "Java");
+        verify(page).click(".keyword-input-tag__btn.km-button--primary");
+        verify(card1).click();
+        verify(card2).click();
+        verify(page, times(2)).click(saveButton);
+        verify(page, times(2)).click(saveModal + " .km-modal__footer button:nth-child(2)");
+        verify(page, times(2)).js(anyString(), any(Object[].class));
+    }
 
     @Test
     void blockedImportFailsDuringCompilation() {

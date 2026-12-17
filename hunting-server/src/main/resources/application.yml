@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: server-agent
+  servlet:
+    multipart:
+      max-file-size: 30MB
+      max-request-size: 35MB
   devtools:
     restart:
       enabled: true
@@ -45,12 +49,18 @@ spring:
             isClustered: false
 
 app:
+  storage:
+    # 节点上传的简历文件保存目录与对外访问地址前缀（留空则按请求 Host 生成）
+    resume-dir: ${RESUME_STORAGE_DIR:${user.home}/.hunting-server/resumes}
+    public-base-url: ${PUBLIC_BASE_URL:}
+    max-file-size-mb: ${RESUME_MAX_FILE_SIZE_MB:20}
   hunting-platform-url: "http://127.0.0.1:8088"
   hunting-platform-token: "hunting-platform-token-12345678"
   scheduler:
     reconcile-interval-ms: ${SCHEDULER_RECONCILE_INTERVAL_MS:30000}
     reconcile-initial-delay-ms: ${SCHEDULER_RECONCILE_INITIAL_DELAY_MS:30000}
-    mcp-request-timeout-seconds: ${SCHEDULER_MCP_REQUEST_TIMEOUT_SECONDS:60}
+    # MCP 工具可能执行较久，默认最多等待 10 分钟。
+    mcp-request-timeout-seconds: ${SCHEDULER_MCP_REQUEST_TIMEOUT_SECONDS:600}
     mcp-initialization-timeout-seconds: ${SCHEDULER_MCP_INITIALIZATION_TIMEOUT_SECONDS:10}
     node-mcp-endpoint: ${NODE_MCP_ENDPOINT:/mcp}
     max-output-chars: ${SCHEDULER_MAX_OUTPUT_CHARS:65536}

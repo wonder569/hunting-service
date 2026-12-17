@@ -2,6 +2,7 @@ package com.rfkj.huntingnode.ctxprovider;
 
 
 import com.rfkj.huntingnode.runtime.BrowserManage;
+import com.rfkj.huntingnode.runtime.FileManage;
 import io.modelcontextprotocol.server.McpSyncServer;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -23,8 +24,8 @@ public class DynamicToolConfiguration {
     }
 
     @Bean
-    public ToolRegistry dynamicToolRegistry(ScriptCompiler compiler, BrowserManage browserManage) {
-        return new ToolRegistry(compiler, Map.of("browserManage", browserManage));
+    public ToolRegistry dynamicToolRegistry(ScriptCompiler compiler, BrowserManage browserManage, FileManage fileManage) {
+        return new ToolRegistry(compiler, Map.of("browserManage", browserManage, "fileManage", fileManage));
     }
 
     @Bean

@@ -126,6 +126,17 @@ public class SeleniumBrowserAutomation implements BrowserAutomation {
         }
 
         @Override
+        public void appendText(String selector, String text) {
+            ensureThread();
+            WebElement element = requireElement(selector);
+            try {
+                element.sendKeys(text == null ? "" : text);
+            } catch (StaleElementReferenceException e) {
+                throw new IllegalStateException("页面元素已失效，请重新定位: " + selector, e);
+            }
+        }
+
+        @Override
         public void clear(String selector) {
             ensureThread();
             WebElement element = requireElement(selector);

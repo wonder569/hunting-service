@@ -7,6 +7,8 @@ import lombok.AllArgsConstructor;
 import lombok.NoArgsConstructor;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.bidi.HasBiDi;
+import org.openqa.selenium.bidi.browser.DownloadBehavior;
+import org.openqa.selenium.bidi.browser.SetDownloadBehaviorParameters;
 import org.openqa.selenium.bidi.module.Script;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeOptions;
@@ -21,8 +23,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.nio.file.Paths;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -66,9 +70,10 @@ public class BrowserSessionManager {
                                  @Value("${browser.idle-timeout-seconds:600}") long idleTimeoutSeconds,
                                  @Value("${browser.default-browser:}") String browserBinary,
                                  @Value("${browser.headless:false}") boolean headless,
-                                 @Value("${browser.bidi-enabled:true}") boolean bidiEnabled) {
+                                 @Value("${browser.bidi-enabled:true}") boolean bidiEnabled,
+                                 @Value("${browser.download-dir:${user.home}/.hunting-downloads}") String downloadDir) {
         this(profilePathResolver, maxInstances, idleTimeoutSeconds,
-                path -> launchBrowser(seleniumCore, path, browserBinary, headless, bidiEnabled));
+                path -> launchBrowser(seleniumCore, path, browserBinary, headless, bidiEnabled, downloadDir));
     }
 
     BrowserSessionManager(BrowserProfilePathResolver profilePathResolver,
@@ -78,7 +83,8 @@ public class BrowserSessionManager {
         this.profilePathResolver = profilePathResolver;
         this.maxInstances = Math.max(1, maxInstances);
         this.idleTimeoutNanos = TimeUnit.SECONDS.toNanos(Math.max(0, idleTimeoutSeconds));
-        this.launcher = launcher == null ? path -> launchBrowser(null, path, "", false, true) : launcher;
+        this.launcher = launcher == null ? path -> launchBrowser(null, path, "", false, true,
+                Paths.get(System.getProperty("user.home"), ".hunting-downloads").toString()) : launcher;
     }
 
     /**
@@ -310,7 +316,8 @@ public class BrowserSessionManager {
                                            String profilePath,
                                            String binary,
                                            boolean headless,
-                                           boolean bidiEnabled) {
+                                           boolean bidiEnabled,
+                                           String downloadDirPath) {
         try {
             Files.createDirectories(Path.of(profilePath));
         } catch (IOException e) {
@@ -327,7 +334,18 @@ public class BrowserSessionManager {
         }
         options.setExperimentalOption("excludeSwitches", List.of("enable-automation"));
         options.setExperimentalOption("useAutomationExtension", false);
-        options.setExperimentalOption("prefs", Map.of("intl.accept_languages", "zh-CN,zh,en"));
+        Path downloadDir = Paths.get(downloadDirPath).toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(downloadDir);
+        } catch (IOException e) {
+            throw new IllegalStateException("创建下载目录失败: " + downloadDir, e);
+        }
+        Map<String, Object> prefs = new HashMap<>();
+        prefs.put("intl.accept_languages", "zh-CN,zh,en");
+        prefs.put("download.default_directory", downloadDir.toString());
+        prefs.put("download.prompt_for_download", false);
+        prefs.put("download.directory_upgrade", true);
+        options.setExperimentalOption("prefs", prefs);
         options.addArguments(
                 "--disable-blink-features=AutomationControlled",
                 "--lang=zh-CN",
@@ -342,7 +360,24 @@ public class BrowserSessionManager {
                 ? new ChromeDriver(seleniumCore.getDriverService(), options)
                 : new ChromeDriver(options);
         applyBiDiStealth(driver);
+        applyDownloadDir(driver, downloadDir);
         return driver;
+    }
+
+    /**
+     * 复用已存在的 Profile 目录时，chromeOptions.prefs 可能不会覆盖旧的 Preferences，
+     * 这里再通过 BiDi 强制设置下载目录，保证下载到指定目录。
+     */
+    private static void applyDownloadDir(WebDriver driver, Path downloadDir) {
+        if (!(driver instanceof HasBiDi)) {
+            return;
+        }
+        try {
+            new org.openqa.selenium.bidi.module.Browser(driver)
+                    .setDownloadBehavior(new SetDownloadBehaviorParameters(DownloadBehavior.allowed(downloadDir)));
+        } catch (RuntimeException e) {
+            log.warn("通过 BiDi 设置下载目录失败，回退使用 prefs: {}", e.getMessage());
+        }
     }
 
     /**

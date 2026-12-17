@@ -97,7 +97,8 @@ public class SecurityConfig {
                         // 预检请求直接放行
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // 放行 JSON 登录接口、节点启动拉取接口与错误页面；拉取接口自行校验 X-Webhook-Token
-                        .requestMatchers(JsonLoginFilter.LOGIN_URL, "/internal/groovy-tools", "/error").permitAll()
+                        .requestMatchers(JsonLoginFilter.LOGIN_URL, "/internal/groovy-tools",
+                                "/internal/resume-files", "/files/resumes/**", "/error").permitAll()
                         // 其他所有请求都需要携带有效的 Bearer 令牌
                         .anyRequest().authenticated()
                 )
