@@ -1,21 +1,21 @@
 package com.rfkj.huntingnode.ctxprovider;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rfkj.huntingnode.jobs.NodeJobManager;
+
+import com.rfkj.huntingnode.runtime.BrowserManage;
 import io.modelcontextprotocol.server.McpSyncServer;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Independent new-tool infrastructure; definitions are supplied explicitly by a future source. */
+import java.util.Map;
+
+/**
+ * Independent new-tool infrastructure; definitions are supplied explicitly by a future source.
+ */
 @Configuration
 public class DynamicToolConfiguration {
-    @Bean
-    @ConditionalOnMissingBean(ObjectMapper.class)
-    public ObjectMapper dynamicToolObjectMapper() {
-        return new ObjectMapper();
-    }
+
 
     @Bean
     public ScriptCompiler dynamicScriptCompiler() {
@@ -23,18 +23,18 @@ public class DynamicToolConfiguration {
     }
 
     @Bean
-    public ToolRegistry dynamicToolRegistry(ScriptCompiler compiler, NodeJobManager jobs, ObjectMapper mapper) {
-        return new ToolRegistry(compiler, new NodeToolInvoker(jobs, mapper), null);
+    public ToolRegistry dynamicToolRegistry(ScriptCompiler compiler, BrowserManage browserManage) {
+        return new ToolRegistry(compiler, Map.of("browserManage", browserManage));
     }
 
     @Bean
-    public DynamicToolCallbackProvider dynamicToolCallbackProvider(ToolRegistry registry, ObjectMapper mapper) {
-        return new DynamicToolCallbackProvider(registry, mapper);
+    public DynamicToolCallbackProvider dynamicToolCallbackProvider(ToolRegistry registry) {
+        return new DynamicToolCallbackProvider(registry);
     }
 
     @Bean
     public DynamicMcpToolPublisher dynamicMcpToolPublisher(ObjectProvider<McpSyncServer> server,
-                                                             ToolRegistry registry) {
+                                                           ToolRegistry registry) {
         return new DynamicMcpToolPublisher(server, registry);
     }
 }

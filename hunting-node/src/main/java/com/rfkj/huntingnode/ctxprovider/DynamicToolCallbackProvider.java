@@ -9,14 +9,12 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 
 import java.util.Map;
 
-/** Optional Spring AI callback facade; instantiate with the new registry when needed. */
+/** 自定义 CallbackProvider */
 public class DynamicToolCallbackProvider implements ToolCallbackProvider {
     private final ToolRegistry registry;
-    private final ObjectMapper mapper;
 
-    public DynamicToolCallbackProvider(ToolRegistry registry, ObjectMapper mapper) {
+    public DynamicToolCallbackProvider(ToolRegistry registry) {
         this.registry = registry;
-        this.mapper = mapper;
     }
 
     @Override
@@ -31,6 +29,7 @@ public class DynamicToolCallbackProvider implements ToolCallbackProvider {
             @Override
             public String call(String input) {
                 try {
+                    ObjectMapper mapper = new ObjectMapper();
                     Map<String, Object> args = mapper.readValue(input, new TypeReference<>() {});
                     McpSchema.CallToolResult result = registry.dispatch(new McpSchema.CallToolRequest(tool.name(), args));
                     return mapper.writeValueAsString(result);
@@ -43,6 +42,7 @@ public class DynamicToolCallbackProvider implements ToolCallbackProvider {
 
     private String toJson(Object value) {
         try {
+            ObjectMapper mapper = new ObjectMapper();
             return mapper.writeValueAsString(value);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalArgumentException("工具输入 Schema 无法序列化", e);

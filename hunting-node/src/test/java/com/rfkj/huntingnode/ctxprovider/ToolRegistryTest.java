@@ -1,5 +1,6 @@
 package com.rfkj.huntingnode.ctxprovider;
 
+import com.rfkj.huntingnode.runtime.BrowserManage;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -15,14 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ToolRegistryTest {
     private final ScriptCompiler compiler = new ScriptCompiler(getClass().getClassLoader());
-    private final ToolRegistry registry = new ToolRegistry(compiler, (closure, req) -> {
-        try {
-            Object value = closure.call(req.arguments());
-            return McpSchema.CallToolResult.builder().addTextContent(String.valueOf(value)).build();
-        } catch (Exception e) {
-            return McpSchema.CallToolResult.builder().addTextContent(e.getMessage()).isError(true).build();
-        }
-    }, null);
+    private final ToolRegistry registry = new ToolRegistry(compiler, null);
 
     @AfterEach
     void close() { compiler.close(); }
@@ -86,6 +80,19 @@ class ToolRegistryTest {
         assertEquals(1, compiler.compilationCount());
         assertEquals("updated", registry.listTools().stream().filter(t -> t.name().equals("a"))
                 .findFirst().orElseThrow().description());
+    }
+
+    @Test
+    void injectsBrowserManageIntoGroovyBinding() {
+        BrowserManage browserManage = new BrowserManage();
+        ToolRegistry registryWithBrowser = new ToolRegistry(compiler, Map.of("browserManage", browserManage));
+        registryWithBrowser.register(def("browser-binding", "return browserManage.getHelloWord(args.value)"));
+
+        McpSchema.CallToolResult result = registryWithBrowser.dispatch(
+                new McpSchema.CallToolRequest("browser-binding", Map.of("value", "ok")));
+        assertFalse(result.isError());
+        assertTrue(result.content().stream()
+                .anyMatch(content -> content.toString().contains("Hello, ok!")));
     }
 
     @Test

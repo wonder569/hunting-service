@@ -1,5 +1,6 @@
 package com.rfkj.huntingnode.ctxprovider;
 
+import groovy.lang.Closure;
 import groovy.lang.Script;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
@@ -11,19 +12,17 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Definitions are published atomically with their own compile slot. Old in-flight calls keep their old slot. */
 public class ToolRegistry {
     private static final Logger log = LoggerFactory.getLogger(ToolRegistry.class);
     private final ScriptCompiler compiler;
-    private final ToolInvoker invoker;
     private final Object services;
+    private final ToolInvoker invoker = ToolRegistry::invokeClosure;
     private final ConcurrentHashMap<String, Slot> definitions = new ConcurrentHashMap<>();
     private final AtomicLong compileSuccess = new AtomicLong();
     private final AtomicLong compileFailure = new AtomicLong();
 
-    public ToolRegistry(ScriptCompiler compiler, ToolInvoker invoker, Object services) {
+    public ToolRegistry(ScriptCompiler compiler, Object services) {
         this.compiler = Objects.requireNonNull(compiler);
-        this.invoker = Objects.requireNonNull(invoker);
         this.services = services;
     }
 
@@ -84,6 +83,26 @@ public class ToolRegistry {
 
     private static McpSchema.Tool toTool(DynamicToolDefinition def) {
         return McpSchema.Tool.builder(def.name()).description(def.description()).inputSchema(def.inputSchema()).build();
+    }
+
+    private static McpSchema.CallToolResult invokeClosure(Closure<?> closure, McpSchema.CallToolRequest request) {
+        try {
+            Object value = closure.call(request.arguments() == null ? Map.of() : request.arguments());
+            if (value instanceof McpSchema.CallToolResult result) {
+                return result;
+            }
+            return McpSchema.CallToolResult.builder()
+                    .addTextContent(value == null ? "null" : String.valueOf(value))
+                    .build();
+        } catch (Exception e) {
+            Throwable current = e;
+            while (current.getCause() != null && current.getCause() != current) {
+                current = current.getCause();
+            }
+            String message = current.getMessage();
+            return error("工具执行失败: " + (message == null || message.isBlank()
+                    ? current.getClass().getSimpleName() : message));
+        }
     }
 
     private static McpSchema.CallToolResult error(String message) {

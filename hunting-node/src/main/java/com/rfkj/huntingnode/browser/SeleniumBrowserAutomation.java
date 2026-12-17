@@ -1,6 +1,5 @@
 package com.rfkj.huntingnode.browser;
 
-import com.rfkj.huntingnode.jobs.NodeJobManager;
 import org.openqa.selenium.By;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.Keys;
@@ -25,17 +24,14 @@ import java.util.function.Supplier;
 public class SeleniumBrowserAutomation implements BrowserAutomation {
 
     private final BrowserSessionManager sessionManager;
-    private final NodeJobManager jobManager;
     private final Duration defaultTimeout;
     private final Duration defaultInterval;
 
     public SeleniumBrowserAutomation(
             BrowserSessionManager sessionManager,
-            NodeJobManager jobManager,
             @Value("${browser.page-timeout-seconds:10}") long timeoutSeconds,
             @Value("${browser.page-poll-interval-ms:200}") long pollIntervalMs) {
         this.sessionManager = sessionManager;
-        this.jobManager = jobManager;
         this.defaultTimeout = Duration.ofSeconds(Math.max(1, timeoutSeconds));
         this.defaultInterval = Duration.ofMillis(Math.max(10, pollIntervalMs));
     }
@@ -56,7 +52,7 @@ public class SeleniumBrowserAutomation implements BrowserAutomation {
             throw new IllegalArgumentException("浏览器动作不能为空");
         }
         return sessionManager.withAccount(accountId, profileKey, driver -> {
-            SeleniumSession session = new SeleniumSession(driver, jobManager, defaultTimeout, defaultInterval);
+            SeleniumSession session = new SeleniumSession(driver, defaultTimeout, defaultInterval);
             return action.apply(session);
         });
     }
@@ -67,11 +63,10 @@ public class SeleniumBrowserAutomation implements BrowserAutomation {
         private final SeleniumPage page;
 
         private SeleniumSession(WebDriver driver,
-                                NodeJobManager jobManager,
                                 Duration timeout,
                                 Duration interval) {
             this.driver = driver;
-            this.page = new SeleniumPage(driver, jobManager, timeout, interval);
+            this.page = new SeleniumPage(driver, timeout, interval);
         }
 
         @Override
@@ -88,17 +83,14 @@ public class SeleniumBrowserAutomation implements BrowserAutomation {
     private static final class SeleniumPage implements BrowserPage {
 
         private final WebDriver driver;
-        private final NodeJobManager jobManager;
         private final Duration defaultTimeout;
         private final Duration defaultInterval;
         private final long ownerThreadId;
 
         private SeleniumPage(WebDriver driver,
-                             NodeJobManager jobManager,
                              Duration defaultTimeout,
                              Duration defaultInterval) {
             this.driver = driver;
-            this.jobManager = jobManager;
             this.defaultTimeout = defaultTimeout;
             this.defaultInterval = defaultInterval;
             this.ownerThreadId = Thread.currentThread().getId();
@@ -297,9 +289,7 @@ public class SeleniumBrowserAutomation implements BrowserAutomation {
         }
 
         private void checkCancelled() {
-            if (jobManager != null && jobManager.isCancelled()) {
-                throw new IllegalStateException("作业已取消");
-            }
+
         }
 
         private void sleepNanos(long nanos) {

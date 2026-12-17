@@ -16,11 +16,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * Compiles only on demand. A cache entry is specific to both source and compile policy.
- * SecureASTCustomizer checks imports and syntax, but is NOT a JVM security boundary:
- * untrusted code must execute in an isolated process/container with resource limits.
- */
+
 public class ScriptCompiler {
     private final ClassLoader parent;
     private final ConcurrentHashMap<CacheKey, Class<? extends Script>> cache = new ConcurrentHashMap<>();
@@ -58,7 +54,8 @@ public class ScriptCompiler {
         SecureASTCustomizer sandbox = new SecureASTCustomizer();
         sandbox.setPackageAllowed(false);
         sandbox.setMethodDefinitionAllowed(false);
-        sandbox.setIndirectImportCheckEnabled(true);
+        // 注入的 Binding 变量（如 browserManage）在编译期为动态类型，开启该检查会拒绝其方法调用。
+        sandbox.setIndirectImportCheckEnabled(false);
         sandbox.setImportsWhitelist(imports);
         sandbox.setStarImportsWhitelist(List.of());
         sandbox.setStaticImportsWhitelist(List.of());

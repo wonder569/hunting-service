@@ -1,7 +1,6 @@
 package com.rfkj.huntingnode.ctxprovider;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rfkj.huntingnode.jobs.NodeJobManager;
+import com.rfkj.huntingnode.runtime.BrowserManage;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -12,11 +11,10 @@ class DynamicToolConfigurationTest {
     @Test
     void startsWithoutApplicationProvidedObjectMapper() {
         new ApplicationContextRunner()
-                .withBean(NodeJobManager.class, () -> new NodeJobManager(1))
+                .withBean(BrowserManage.class, BrowserManage::new)
                 .withUserConfiguration(DynamicToolConfiguration.class)
                 .run(context -> {
                     assertNull(context.getStartupFailure());
-                    assertNotNull(context.getBean(ObjectMapper.class));
                     assertNotNull(context.getBean(ToolRegistry.class));
                     assertNotNull(context.getBean(DynamicMcpToolPublisher.class));
                 });

@@ -28,6 +28,7 @@ replay_pid*
 .github
 .vscode
 
+*.iml
 
 
 *.lst

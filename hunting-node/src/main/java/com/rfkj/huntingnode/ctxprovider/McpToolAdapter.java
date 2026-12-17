@@ -27,9 +27,20 @@ public class McpToolAdapter {
                 Map<String, Object> args = arguments.length > 0 && arguments[0] instanceof Map<?, ?> map
                         ? (Map<String, Object>) map : Map.of();
                 Binding binding = new Binding();
+                // binding 注入上下文
                 binding.setVariable("args", args);
+                for (Map.Entry<String, Object> entry : args.entrySet()) {
+                    binding.setVariable(entry.getKey(), entry.getValue());
+                }
                 if (services != null) {
                     binding.setVariable("services", services);
+                    if (services instanceof Map<?, ?> serviceBindings) {
+                        serviceBindings.forEach((name, service) -> {
+                            if (name != null) {
+                                binding.setVariable(String.valueOf(name), service);
+                            }
+                        });
+                    }
                 }
                 binding.setVariable("log", LoggerFactory.getLogger(def.name()));
                 try {
