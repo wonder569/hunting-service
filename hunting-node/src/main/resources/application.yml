@@ -57,4 +57,8 @@ browser:
   bidi-enabled: ${BROWSER_BIDI_ENABLED:true}
   # 默认使用有头模式；服务器环境可通过 BROWSER_HEADLESS=true 切换无头模式。
   headless: ${BROWSER_HEADLESS:false}
+  # 节点同时打开的浏览器实例上限；超出时回收最久未使用的空闲会话。
+  max-instances: ${BROWSER_MAX_INSTANCES:3}
+  # 浏览器空闲超过该秒数后自动关闭（0 表示不按空闲回收）。
+  idle-timeout-seconds: ${BROWSER_IDLE_TIMEOUT_SECONDS:600}
   default-args: ["--no-first-run","--no-default-browser-check"]

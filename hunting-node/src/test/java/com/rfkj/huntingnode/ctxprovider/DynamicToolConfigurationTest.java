@@ -11,7 +11,7 @@ class DynamicToolConfigurationTest {
     @Test
     void startsWithoutApplicationProvidedObjectMapper() {
         new ApplicationContextRunner()
-                .withBean(BrowserManage.class, BrowserManage::new)
+                .withBean(BrowserManage.class, () -> new BrowserManage(null, null))
                 .withUserConfiguration(DynamicToolConfiguration.class)
                 .run(context -> {
                     assertNull(context.getStartupFailure());
