@@ -63,20 +63,36 @@ public class GroovyToolWebhookController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
         body.put("timestamp", System.currentTimeMillis());
+        List<Map<String, Object>> tools = new java.util.ArrayList<>();
+        for (org.springframework.ai.tool.ToolCallback callback : toolsManage.getToolCallbacks()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", callback.getToolDefinition().name());
+            item.put("description", callback.getToolDefinition().description());
+            tools.add(item);
+        }
+        body.put("tools", tools);
         return ResponseEntity.ok(body);
     }
 
     private void apply(WebhookRequest request) {
         String action = request.action().trim().toLowerCase();
-        // 只处理 sync  remove 两种方式
-        log.info("Groovy <UNK> Webhook <UNK>: {}", action);
+        log.info("Groovy 工具 Webhook action={}", action);
         if ("sync".equals(action)) {
             List<ToolsManage.ToolScript> scripts = request.scripts() == null
                     ? List.of()
                     : request.scripts().stream().map(WebhookScript::toToolScript).toList();
             toolsManage.sync(scripts);
+        } else if ("upsert".equals(action)) {
+            ToolsManage.ToolScript script = new ToolsManage.ToolScript(
+                    request.id(), request.title(), request.description(), request.md5(),
+                    request.version(), request.scriptContent());
+            toolsManage.upsert(script);
         } else if ("remove".equals(action)) {
-            toolsManage.remove(request.md5);
+            if (request.md5() != null && !request.md5().isBlank()) {
+                toolsManage.remove(request.md5());
+            } else {
+                toolsManage.remove(request.id());
+            }
         } else {
             throw new IllegalArgumentException("同步参数错误");
         }
