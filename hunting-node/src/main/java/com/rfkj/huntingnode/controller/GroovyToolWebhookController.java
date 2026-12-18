@@ -1,6 +1,6 @@
 package com.rfkj.huntingnode.controller;
 
-import com.rfkj.huntingnode.runtime.DataBaseToolsManage;
+import com.rfkj.huntingnode.runtime.ToolsManage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,10 +28,10 @@ public class GroovyToolWebhookController {
     private static final Logger log = LoggerFactory.getLogger(GroovyToolWebhookController.class);
 
     private final byte[] expectedToken;
-    private final DataBaseToolsManage toolsManage;
+    private final ToolsManage toolsManage;
 
     public GroovyToolWebhookController(@Value("${hunting.tools.webhook.token:}") String token,
-                                       DataBaseToolsManage toolsManage) {
+                                       ToolsManage toolsManage) {
         this.expectedToken = token.getBytes(StandardCharsets.UTF_8);
         this.toolsManage = toolsManage;
     }
@@ -62,32 +62,24 @@ public class GroovyToolWebhookController {
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
-        body.put("tools", toolsManage.toolNames());
         body.put("timestamp", System.currentTimeMillis());
         return ResponseEntity.ok(body);
     }
 
     private void apply(WebhookRequest request) {
-        String action = request.action() == null ? "upsert" : request.action().trim().toLowerCase();
+        String action = request.action().trim().toLowerCase();
+        // 只处理 sync  remove 两种方式
+        log.info("Groovy <UNK> Webhook <UNK>: {}", action);
         if ("sync".equals(action)) {
-            List<DataBaseToolsManage.ToolScript> scripts = request.scripts() == null
+            List<ToolsManage.ToolScript> scripts = request.scripts() == null
                     ? List.of()
                     : request.scripts().stream().map(WebhookScript::toToolScript).toList();
             toolsManage.sync(scripts);
-            return;
+        } else if ("remove".equals(action)) {
+            toolsManage.remove(request.md5);
+        } else {
+            throw new IllegalArgumentException("同步参数错误");
         }
-        if (request.id() == null) {
-            throw new IllegalArgumentException("同步脚本 id 不能为空");
-        }
-        if ("remove".equals(action)) {
-            toolsManage.remove(request.id());
-            return;
-        }
-        if (!"upsert".equals(action)) {
-            throw new IllegalArgumentException("不支持的 action: " + action);
-        }
-        toolsManage.upsert(new DataBaseToolsManage.ToolScript(request.id(), request.title(), request.description(),
-                request.md5(), request.version(), request.scriptContent()));
     }
 
     private boolean authorized(String token) {
@@ -107,8 +99,8 @@ public class GroovyToolWebhookController {
 
     private record WebhookScript(Integer id, String title, String description, String md5, String version,
                                  String scriptContent) {
-        private DataBaseToolsManage.ToolScript toToolScript() {
-            return new DataBaseToolsManage.ToolScript(id, title, description, md5, version, scriptContent);
+        private ToolsManage.ToolScript toToolScript() {
+            return new ToolsManage.ToolScript(id, title, description, md5, version, scriptContent);
         }
     }
 }

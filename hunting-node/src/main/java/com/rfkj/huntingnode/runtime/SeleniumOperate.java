@@ -82,6 +82,11 @@ public class SeleniumOperate {
         return this;
     }
 
+    public SeleniumOperate clickDownload(String selector) {
+        // 点击完后，会触发下载动作，检测下载文件，返回上传后地址
+        return this;
+    }
+
     public SeleniumOperate list(String selector) {
         try {
             records.clear();

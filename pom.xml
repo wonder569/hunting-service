@@ -14,6 +14,7 @@
     <packaging>pom</packaging>
 
     <modules>
+        <module>hunting-common</module>
         <module>hunting-node</module>
         <module>hunting-server</module>
     </modules>

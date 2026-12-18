@@ -6,6 +6,7 @@
         <groupId>com.rfkj</groupId>
         <artifactId>hunting-service</artifactId>
         <version>0.0.1-SNAPSHOT</version>
+        <relativePath/>
     </parent>
     <artifactId>hunting-server</artifactId>
     <name>hunting-server</name>
