@@ -49,24 +49,4 @@ hunting:
       interval-ms: 30000
 
 browser:
-  # 所有账号 Profile 固定位于该根目录下，目录名由 accountNumber + channelUrl 派生。
-  profile-root: ${user.home}/.hunting
-  # Groovy 页面门面的默认等待超时与轮询间隔。
-  page-timeout-seconds: ${BROWSER_PAGE_TIMEOUT_SECONDS:10}
-  page-poll-interval-ms: ${BROWSER_PAGE_POLL_INTERVAL_MS:200}
-  # 浏览器下载目录（简历文件下载与 FileManage 监听共用）
-  download-dir: ${BROWSER_DOWNLOAD_DIR:${user.home}/.hunting-downloads}
   default-browser: "${BROWSER_BINARY:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe}"
-  # 优先使用外部配置路径；未配置时从打包资源中提取 ChromeDriver。
-  driver-path: ${CHROMEDRIVER_PATH:}
-  driver-resource: ${CHROMEDRIVER_RESOURCE:classpath:lib/chromedriver.exe}
-  driver-directory: ${CHROMEDRIVER_DIRECTORY:${user.home}/.hunting/drivers}
-  # 开启 WebDriver BiDi websocket 能力（仍需要 ChromeDriver 建立会话）。
-  bidi-enabled: ${BROWSER_BIDI_ENABLED:true}
-  # 默认使用有头模式；服务器环境可通过 BROWSER_HEADLESS=true 切换无头模式。
-  headless: ${BROWSER_HEADLESS:false}
-  # 节点同时打开的浏览器实例上限；超出时回收最久未使用的空闲会话。
-  max-instances: ${BROWSER_MAX_INSTANCES:3}
-  # 浏览器空闲超过该秒数后自动关闭（0 表示不按空闲回收）。
-  idle-timeout-seconds: ${BROWSER_IDLE_TIMEOUT_SECONDS:600}
-  default-args: ["--no-first-run","--no-default-browser-check"]

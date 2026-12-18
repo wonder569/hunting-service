@@ -1,81 +1,70 @@
 package com.rfkj.huntingnode.runtime;
 
-import com.rfkj.huntingnode.browser.BrowserAutomation;
-import com.rfkj.huntingnode.browser.BrowserSessionManager;
 import com.rfkj.huntingnode.utils.ProfilePathRules;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
 import org.springframework.stereotype.Component;
-
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
-/**
- * Groovy 工具脚本的浏览器流式入口（脚本内绑定名 {@code browserManage}）。
- *
- * <p>本类是 Spring 单例且不持有任何调用期状态：{@link #start} 每次都返回新的
- * {@link BrowserFlow}，由它携带本次脚本的行数据。浏览器实例统一由
- * {@link BrowserSessionManager} 创建、复用和关闭，脚本不得自行 new ChromeDriver。</p>
- *
- * <p>脚本示例：</p>
- * <pre>{@code
- * def result = browserManage.start(args)
- *     .open('https://rd6.zhaopin.com/resume')
- *     .click('.search-btn')
- *     .input('#keyword', args.keyword)
- *     .click('.submit')
- *     .iterator('.resume-list .item', [name: '.name', link: 'a.detail@href'])
- *     .each { row -> row.done = '1' }
- *     .end()
- * return result
- * }</pre>
- */
+
+
 @Component
 public class BrowserManage {
 
-    private final BrowserAutomation browserAutomation;
-    private final BrowserSessionManager sessionManager;
+    private final SeleniumCore seleniumCore;
+    private final ConcurrentHashMap<String, SessionContext> sessionsMap = new ConcurrentHashMap<>();
+    public static class SessionContext {
+        private String sessionKey;
+        private ChromeOptions chromeOptions;
+        final ReentrantLock lock = new ReentrantLock();
+        // sessionData 可以用来存储数据
+        final List<Map<String, String>> sessionData = new ArrayList<>();
+        volatile WebDriver driver;
+        volatile long lastAccessNanos = System.nanoTime();
 
-    public BrowserManage(BrowserAutomation browserAutomation, BrowserSessionManager sessionManager) {
-        this.browserAutomation = browserAutomation;
-        this.sessionManager = sessionManager;
+        public SessionContext(String sessionKey,ChromeOptions chromeOptions) {
+            this.sessionKey = sessionKey;
+            this.chromeOptions = chromeOptions;
+        }
+
+
+        public void add(Map<String, String> sessionData) {
+            this.sessionData.add(sessionData);
+        }
+
+        public void clearSessionData() {
+            sessionData.clear();
+        }
+
+        public String getSessionKey() {
+            return sessionKey;
+        }
+
+        public ChromeOptions getChromeOptions() {
+            return chromeOptions;
+        }
     }
+
+    public BrowserManage(SeleniumCore seleniumCore) {
+        this.seleniumCore = seleniumCore;
+    }
+
+
+
+    public SeleniumOperate run(String accountNumber, String channelUrl) {
+        ChromeOptions options = seleniumCore.getDefaultOptions(accountNumber, channelUrl);
+        String sessionKey = ProfilePathRules.profileKey(accountNumber, channelUrl);
+        SessionContext sessionContext = sessionsMap.computeIfAbsent(sessionKey, k -> new SessionContext(sessionKey,options));
+        return new SeleniumOperate(seleniumCore).setSessionContext(sessionContext);
+    }
+
 
     /**
-     * 推荐写法：直接传入平台注入的 args（服务端会附带 accountId / accountNumber / channelUrl）。
+     * WebDriver driver = new ChromeDriver(options);
+     * SeleniumCore.applyBiDiStealth(driver);
      */
-    public BrowserFlow start(Map<String, ?> args) {
-        if (args == null) {
-            throw new IllegalArgumentException("args 不能为空");
-        }
-        return start(parseAccountId(args.get("accountId")),
-                text(args.get("accountNumber")),
-                text(args.get("channelUrl")));
-    }
-
-    public BrowserFlow start(Integer accountId, String accountNumber, String channelUrl) {
-        String profileKey = ProfilePathRules.profileKey(accountNumber, channelUrl);
-        // accountId 只用于会话切换判定；未传入时用 profileKey 的稳定值代替，保证同 Profile 复用。
-        Integer sessionAccountId = accountId == null ? profileKey.hashCode() : accountId;
-        return new BrowserFlow(browserAutomation, sessionManager, sessionAccountId, profileKey);
-    }
-
-    public BrowserFlow start(String accountNumber, String channelUrl) {
-        return start(null, accountNumber, channelUrl);
-    }
-
-    private static Integer parseAccountId(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value instanceof String text && !text.isBlank()) {
-            try {
-                return Integer.valueOf(text.trim());
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("accountId 必须是数字：" + value);
-            }
-        }
-        return null;
-    }
-
-    private static String text(Object value) {
-        return value == null ? null : String.valueOf(value).trim();
-    }
 }
