@@ -1,70 +1,83 @@
 package com.rfkj.huntingnode.runtime;
 
-import com.rfkj.huntingnode.utils.ProfilePathRules;
-import org.openqa.selenium.WebDriver;
-import org.openqa.selenium.chrome.ChromeOptions;
-import org.springframework.stereotype.Component;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
+import groovy.lang.Closure;
 
-
-
-@Component
+/**
+ * Groovy 脚本内的浏览器操作入口：通过 browserManage.with(account, channel) { op -> ... }
+ * 在会话锁内同步执行一段操作，传入的 {@link BrowserOperate} 只暴露白名单页面操作。
+ * 也提供 start / withSession / end 三段式，便于跨多次调用复用同一逻辑会话。
+ */
 public class BrowserManage {
 
-    private final SeleniumCore seleniumCore;
-    private final ConcurrentHashMap<String, SessionContext> sessionsMap = new ConcurrentHashMap<>();
-    public static class SessionContext {
-        private String sessionKey;
-        private ChromeOptions chromeOptions;
-        final ReentrantLock lock = new ReentrantLock();
-        // sessionData 可以用来存储数据
-        final List<Map<String, String>> sessionData = new ArrayList<>();
-        volatile WebDriver driver;
-        volatile long lastAccessNanos = System.nanoTime();
+    private final BrowserCore browserCore;
 
-        public SessionContext(String sessionKey,ChromeOptions chromeOptions) {
-            this.sessionKey = sessionKey;
-            this.chromeOptions = chromeOptions;
-        }
-
-
-        public void add(Map<String, String> sessionData) {
-            this.sessionData.add(sessionData);
-        }
-
-        public void clearSessionData() {
-            sessionData.clear();
-        }
-
-        public String getSessionKey() {
-            return sessionKey;
-        }
-
-        public ChromeOptions getChromeOptions() {
-            return chromeOptions;
-        }
+    public BrowserManage(BrowserCore browserCore) {
+        this.browserCore = browserCore;
     }
-
-    public BrowserManage(SeleniumCore seleniumCore) {
-        this.seleniumCore = seleniumCore;
-    }
-
-
-
-    public SeleniumOperate run(String accountNumber, String channelUrl) {
-        ChromeOptions options = seleniumCore.getDefaultOptions(accountNumber, channelUrl);
-        String sessionKey = ProfilePathRules.profileKey(accountNumber, channelUrl);
-        SessionContext sessionContext = sessionsMap.computeIfAbsent(sessionKey, k -> new SessionContext(sessionKey,options));
-        return new SeleniumOperate(seleniumCore).setSessionContext(sessionContext);
-    }
-
 
     /**
-     * WebDriver driver = new ChromeDriver(options);
-     * SeleniumCore.applyBiDiStealth(driver);
+     * 创建（或幂等复用）逻辑会话，返回 sessionId（handleKey）。
      */
+    public String start(String accountNumber, String channelUrl) {
+        if (accountNumber == null || accountNumber.isBlank()) {
+            throw new IllegalArgumentException("accountNumber 不能为空");
+        }
+        if (channelUrl == null || channelUrl.isBlank()) {
+            throw new IllegalArgumentException("channelUrl 不能为空");
+        }
+        return browserCore.createSession(accountNumber.trim(), channelUrl.trim());
+    }
+
+    /**
+     * 在已有会话上执行操作：排队加锁、校验会话未关闭，闭包内只拿到受限的 BrowserOperate。
+     */
+    @SuppressWarnings("unchecked")
+    public <T> T withSession(String handleKey, Closure<T> action) {
+        if (handleKey == null || handleKey.isBlank()) {
+            throw new IllegalArgumentException("handleKey 不能为空");
+        }
+        if (action == null) {
+            throw new IllegalArgumentException("action 不能为空");
+        }
+        return browserCore.withSession(handleKey, session -> {
+            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior());
+            try {
+                return action.call(operate);
+            } finally {
+                operate.invalidate();
+            }
+        });
+    }
+
+    /**
+     * 一次性作用域：创建会话 → 在锁内执行闭包 → finally 释放逻辑会话（重置上下文，浏览器保留复用）。
+     */
+    public <T> T with(String accountNumber, String channelUrl, Closure<T> action) {
+        String handleKey = start(accountNumber, channelUrl);
+        try {
+            return withSession(handleKey, action);
+        } finally {
+            end(handleKey);
+        }
+    }
+
+    /**
+     * 打开页面，返回重定向后的当前地址。
+     */
+    public String open(String handleKey, String url) {
+        if (handleKey == null || handleKey.isBlank()) {
+            throw new IllegalArgumentException("handleKey 不能为空");
+        }
+        return browserCore.withSession(handleKey, session -> new BrowserOperate(session, browserCore.humanBehavior()).open(url));
+    }
+
+    /**
+     * 释放逻辑会话（幂等）。
+     */
+    public void end(String handleKey) {
+        if (handleKey == null || handleKey.isBlank()) {
+            throw new IllegalArgumentException("handleKey 不能为空");
+        }
+        browserCore.closeSession(handleKey);
+    }
 }

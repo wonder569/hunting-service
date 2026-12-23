@@ -6,6 +6,5 @@ import java.util.Map;
 public record NodeToolItem(String name,
                            String title,
                            String description,
-                           Map<String, Object> inputSchema,
-                           boolean system) {
+                           Map<String, Object> inputSchema) {
 }

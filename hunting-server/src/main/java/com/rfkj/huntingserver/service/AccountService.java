@@ -60,7 +60,7 @@ public class AccountService {
         validate(input);
         input.setId(null);
         input.setAccountNumber(input.getAccountNumber().trim());
-        if (accountRepo.existsByAccountNumber(input.getAccountNumber())) {
+        if (accountRepo.existsByAccountNumberAndRelateChannel(input.getAccountNumber(), input.getRelateChannel())) {
             throw ApiException.conflict("账号已存在：" + input.getAccountNumber());
         }
         return accountRepo.save(input);
@@ -75,6 +75,9 @@ public class AccountService {
                 ? "" : existing.getAccountNumber().trim();
         if (!accountNumber.equals(existingAccountNumber)) {
             throw ApiException.conflict("账号创建后不可修改，请删除后重建");
+        }
+        if (!java.util.Objects.equals(existing.getRelateChannel(), input.getRelateChannel())) {
+            throw ApiException.conflict("渠道属于账号资源身份，创建后不可修改，请重建账号记录");
         }
         existing.setAccountUsername(input.getAccountUsername());
         existing.setAccountDesc(input.getAccountDesc());
@@ -103,14 +106,19 @@ public class AccountService {
         if (number.isEmpty()) {
             throw ApiException.badRequest("账号不能为空");
         }
-        if (number.length() > 255) {
-            throw ApiException.badRequest("账号长度不能超过 255 个字符");
+        if (!number.matches("[0-9]{1,32}")) {
+            throw ApiException.badRequest("账号必须为手机号数字串，最长32位，不允许空格、加号或横线");
         }
         if (input.getRelateChannel() == null) {
             throw ApiException.badRequest("关联渠道不能为空");
         }
-        if (!channelRepo.existsById(input.getRelateChannel())) {
-            throw ApiException.badRequest("关联渠道不存在");
+        var channel = channelRepo.findById(input.getRelateChannel())
+                .orElseThrow(() -> ApiException.badRequest("关联渠道不存在"));
+        try {
+            com.rfkj.huntingserver.mcpclient.McpClient.normalizeAccount(number);
+            com.rfkj.huntingserver.mcpclient.McpClient.normalizeChannel(channel.getChannelUrl());
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest(e.getMessage());
         }
         if (input.getRelateEdgeNode() == null) {
             throw ApiException.badRequest("关联节点不能为空");

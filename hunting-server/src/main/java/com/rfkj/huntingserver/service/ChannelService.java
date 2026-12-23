@@ -101,8 +101,10 @@ public class ChannelService {
         if (url.isEmpty()) {
             throw ApiException.badRequest("渠道 URL 不能为空，用于生成浏览器 Profile 目录");
         }
-        if (url.length() > 500) {
-            throw ApiException.badRequest("渠道 URL 不能超过 500 个字符");
+        try {
+            input.setChannelUrl(com.rfkj.huntingserver.mcpclient.McpClient.normalizeChannel(url));
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest(e.getMessage());
         }
         if (input.getWeight() != null && input.getWeight() < 0) {
             throw ApiException.badRequest("渠道权重不能小于 0");

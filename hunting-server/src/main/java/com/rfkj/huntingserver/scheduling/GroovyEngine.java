@@ -62,11 +62,9 @@ public class GroovyEngine {
                           Writer output) throws Exception {
         Binding binding = new Binding();
         if (environment != null) {
-            environment.forEach((name, value) -> {
-                if (name != null && !name.isBlank()) {
-                    binding.setVariable(name, value);
-                }
-            });
+            for (Map.Entry<String, Object> entry : environment.entrySet()) {
+                binding.setVariable(entry.getKey(), entry.getValue());
+            }
         }
         // params/task/out 是执行引擎保留变量，不允许被调用方覆盖。
         binding.setVariable("params", parseParams(task.getParamsJson()));

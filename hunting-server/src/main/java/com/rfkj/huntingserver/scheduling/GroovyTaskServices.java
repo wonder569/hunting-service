@@ -6,10 +6,7 @@ import com.rfkj.huntingserver.service.AccountService;
 import com.rfkj.huntingserver.service.ChannelService;
 import com.rfkj.huntingserver.service.EdgeNodeService;
 import com.rfkj.huntingserver.service.TaskService;
-import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-
 import java.util.List;
 
 /**
@@ -17,16 +14,10 @@ import java.util.List;
  * 后续新增任务调度/巡检服务时，再在这里加入对应服务。
  */
 @Component
-@Getter
-@RequiredArgsConstructor
 public class GroovyTaskServices {
-
     private final ChannelService channels;
-
     private final AccountService accounts;
-
     private final EdgeNodeService edgeNodes;
-
     private final TaskService tasks;
 
     // 获取还有道具的账号
@@ -39,4 +30,26 @@ public class GroovyTaskServices {
         return null;
     }
 
+    public ChannelService getChannels() {
+        return this.channels;
+    }
+
+    public AccountService getAccounts() {
+        return this.accounts;
+    }
+
+    public EdgeNodeService getEdgeNodes() {
+        return this.edgeNodes;
+    }
+
+    public TaskService getTasks() {
+        return this.tasks;
+    }
+
+    public GroovyTaskServices(ChannelService channels, AccountService accounts, EdgeNodeService edgeNodes, TaskService tasks) {
+        this.channels = channels;
+        this.accounts = accounts;
+        this.edgeNodes = edgeNodes;
+        this.tasks = tasks;
+    }
 }

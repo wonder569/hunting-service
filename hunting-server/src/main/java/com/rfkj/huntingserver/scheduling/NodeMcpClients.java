@@ -6,7 +6,7 @@ import com.rfkj.huntingserver.entity.EdgeNode;
 import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.ChannelRepo;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
-import io.modelcontextprotocol.client.McpClient;
+import com.rfkj.huntingserver.mcpclient.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -38,25 +38,37 @@ public class NodeMcpClients implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(NodeMcpClients.class);
 
-    private static final String JOB_SUBMIT_TOOL = "node_job_submit";
-    private static final String JOB_STATUS_TOOL = "node_job_status";
-    private static final String JOB_CANCEL_TOOL = "node_job_cancel";
 
     private final EdgeNodeRepo nodes;
     private final AccountRepo accounts;
     private final ChannelRepo channels;
     private final GroovySchedulerProperties properties;
+    private final McpClient mcpClient;
+    private final com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
     private final Map<Integer, McpSyncClient> clients = new HashMap<>();
+
+    private McpSyncClient accountClient(Account account) {
+        Channel channel = channels.findById(account.getRelateChannel())
+                .orElseThrow(() -> new IllegalStateException("账号关联渠道不存在：" + account.getRelateChannel()));
+        String channelUrl = channel.getChannelUrl();
+        if (channelUrl == null || channelUrl.isBlank()) {
+            throw new IllegalStateException("渠道未配置渠道 URL：" + channel.getId());
+        }
+        return mcpClient.getClient(account.getAccountNumber(), channelUrl.trim());
+    }
+
     private final Map<Integer, String> clientSignatures = new HashMap<>();
 
     public NodeMcpClients(EdgeNodeRepo nodes,
                           AccountRepo accounts,
                           ChannelRepo channels,
-                          GroovySchedulerProperties properties) {
+                          GroovySchedulerProperties properties,
+                          McpClient mcpClient) {
         this.nodes = nodes;
         this.accounts = accounts;
         this.channels = channels;
         this.properties = properties;
+        this.mcpClient = mcpClient;
     }
 
     /**
@@ -65,64 +77,54 @@ public class NodeMcpClients implements AutoCloseable {
      */
     public Object callToolForAccount(Integer accountId, String toolName, Map<String, Object> arguments) {
         Account account = requireAccount(accountId);
-        return callTool(account.getRelateEdgeNode(), toolName,
-                accountArguments(account, arguments));
+        McpSyncClient client = accountClient(account);
+        Map<String, Object> opened = asMap(toValue(account.getRelateEdgeNode(), "node_session_open",
+                client.callTool(new McpSchema.CallToolRequest("node_session_open", Map.of("requestId", java.util.UUID.randomUUID().toString())))));
+        String sessionId = String.valueOf(opened.get("sessionId"));
+        try {
+            Map<String, Object> args = new LinkedHashMap<>(arguments == null ? Map.of() : arguments);
+            if (args.containsKey("sessionId")) throw new IllegalArgumentException("单次调用不能传入外部sessionId");
+            args.put("sessionId", sessionId);
+            return toValue(account.getRelateEdgeNode(), toolName, client.callTool(new McpSchema.CallToolRequest(toolName, args)));
+        } finally {
+            try {
+                toValue(account.getRelateEdgeNode(), "node_session_close", client.callTool(
+                        new McpSchema.CallToolRequest("node_session_close", Map.of("sessionId", sessionId))));
+            } catch (RuntimeException e) {
+                log.warn("单次业务会话关闭失败 session={}", sessionId, e);
+            }
+        }
     }
 
-    /**
-     * 以账号为单位提交异步作业。长耗时工具调用应使用该入口，由服务端轮询 job_status。
-     */
-    public Map<String, Object> submitJobForAccount(Integer accountId,
-                                                   String toolName,
-                                                   Map<String, Object> arguments,
-                                                   String jobKey) {
-        Account account = requireAccount(accountId);
-        Map<String, Object> view = submitJob(account.getRelateEdgeNode(), toolName,
-                accountArguments(account, arguments), jobKey);
-        Map<String, Object> result = new LinkedHashMap<>(view);
-        result.put("nodeId", account.getRelateEdgeNode());
-        return result;
-    }
-
-    public Map<String, Object> jobStatusForAccount(Integer accountId, String jobId) {
-        Account account = requireAccount(accountId);
-        return jobStatus(account.getRelateEdgeNode(), jobId);
-    }
-
-    public Map<String, Object> cancelJobForAccount(Integer accountId, String jobId) {
-        Account account = requireAccount(accountId);
-        return cancelJob(account.getRelateEdgeNode(), jobId);
-    }
 
     public Map<String, Object> submitJob(Integer nodeId,
                                          String toolName,
                                          Map<String, Object> arguments,
                                          String jobKey) {
-        Map<String, Object> controlArgs = new LinkedHashMap<>();
-        controlArgs.put("tool", toolName);
-        controlArgs.put("arguments", arguments == null ? Map.of() : arguments);
-        if (jobKey != null && !jobKey.isBlank()) {
-            controlArgs.put("jobKey", jobKey.trim());
-        }
-        return asMap(callTool(nodeId, JOB_SUBMIT_TOOL, controlArgs));
+        throw new IllegalArgumentException("作业必须绑定账号；使用submitJobForAccount，禁止无账号节点提交");
     }
 
     public Map<String, Object> jobStatus(Integer nodeId, String jobId) {
         if (jobId == null || jobId.isBlank()) {
             throw new IllegalArgumentException("jobId 不能为空");
         }
-        return asMap(callTool(nodeId, JOB_STATUS_TOOL, Map.of("jobId", jobId)));
+        throw new IllegalArgumentException("作业查询必须绑定账号；使用jobStatusForAccount");
     }
 
     public Map<String, Object> cancelJob(Integer nodeId, String jobId) {
         if (jobId == null || jobId.isBlank()) {
             throw new IllegalArgumentException("jobId 不能为空");
         }
-        return asMap(callTool(nodeId, JOB_CANCEL_TOOL, Map.of("jobId", jobId)));
+        throw new IllegalArgumentException("作业取消必须绑定账号；使用cancelJobForAccount");
     }
 
-    public synchronized Object callTool(Integer nodeId, String toolName, Map<String, Object> arguments) {
-        McpSyncClient client = client(nodeId);
+    public Object callTool(Integer nodeId, String toolName, Map<String, Object> arguments) {
+        if (!"node_health".equals(toolName))
+            throw new IllegalArgumentException("业务工具必须绑定账号和会话；使用callToolForAccount或mcpClient.getClient");
+        McpSyncClient client;
+        synchronized (this) {
+            client = client(nodeId);
+        }
         Map<String, Object> args = arguments == null ? Map.of() : arguments;
         McpSchema.CallToolResult result;
         try {
@@ -353,7 +355,7 @@ public class NodeMcpClients implements AutoCloseable {
         }
 
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                .header("X-API-Key", apiKey.trim());
+                .header("X-MCP-Token", apiKey.trim());
         HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport
                 .builder(nodeUrl)
                 .endpoint(properties.getNodeMcpEndpoint())
@@ -361,7 +363,7 @@ public class NodeMcpClients implements AutoCloseable {
                 .connectTimeout(Duration.ofSeconds(Math.max(1, properties.getMcpInitializationTimeoutSeconds())))
                 .build();
         Duration timeout = Duration.ofSeconds(Math.max(1, properties.getMcpRequestTimeoutSeconds()));
-        McpSyncClient client = McpClient.sync(transport)
+        McpSyncClient client = io.modelcontextprotocol.client.McpClient.sync(transport)
                 .requestTimeout(timeout)
                 .initializationTimeout(Duration.ofSeconds(
                         Math.max(1, properties.getMcpInitializationTimeoutSeconds())))
@@ -388,12 +390,13 @@ public class NodeMcpClients implements AutoCloseable {
         }
         if (Boolean.TRUE.equals(result.isError())) {
             String error = text.toString();
-            if (error.startsWith("NODE_BUSY")) {
-                throw new NodeJobBusyException("节点执行槽忙碌：node=" + nodeId + ", tool=" + toolName
-                        + ", " + error);
-            }
-            if (JOB_SUBMIT_TOOL.equals(toolName)) {
-                throw new NodeJobRejectedException("节点拒绝作业：node=" + nodeId + ", " + error);
+            String code = "";
+            Object structured = result.structuredContent();
+            if (structured instanceof Map<?, ?> payload) code = String.valueOf(payload.get("code"));
+            else try {
+                Object parsed = json.readValue(error, Object.class);
+                if (parsed instanceof Map<?, ?> payload) code = String.valueOf(payload.get("code"));
+            } catch (Exception ignored) {
             }
             throw new IllegalStateException("节点 MCP 工具执行失败：node=" + nodeId
                     + ", tool=" + toolName + ", " + text);
@@ -401,7 +404,11 @@ public class NodeMcpClients implements AutoCloseable {
         if (result.structuredContent() != null) {
             return result.structuredContent();
         }
-        return text.toString();
+        try {
+            return json.readValue(text.toString(), Object.class);
+        } catch (Exception ignored) {
+            return text.toString();
+        }
     }
 
     @Override
@@ -414,7 +421,7 @@ public class NodeMcpClients implements AutoCloseable {
         clientSignatures.clear();
     }
 
-    private void invalidate(Integer nodeId) {
+    private synchronized void invalidate(Integer nodeId) {
         McpSyncClient existing = clients.remove(nodeId);
         clientSignatures.remove(nodeId);
         if (existing != null) {

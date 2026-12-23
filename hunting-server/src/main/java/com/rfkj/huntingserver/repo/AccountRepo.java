@@ -10,6 +10,8 @@ public interface AccountRepo extends JpaRepository<Account, Integer>, JpaSpecifi
 
     boolean existsByAccountNumber(String accountNumber);
 
+    boolean existsByAccountNumberAndRelateChannel(String accountNumber, Integer relateChannel);
+
     boolean existsByAccountNumberAndIdNot(String accountNumber, Integer id);
 
     boolean existsByRelateChannel(Integer channelId);

@@ -40,13 +40,9 @@ public class NodeToolService {
             tools = new ArrayList<>();
             for (McpSchema.Tool tool : nodeMcpClients.listToolDefinitions(nodeId)) {
                 tools.add(new NodeToolItem(tool.name(), tool.title(), tool.description(),
-                        tool.inputSchema(), isSystemTool(tool.name())));
+                        tool.inputSchema()));
             }
             tools.sort((left, right) -> {
-                int bySystem = Boolean.compare(left.system(), right.system());
-                if (bySystem != 0) {
-                    return bySystem;
-                }
                 String leftName = left.name() == null ? "" : left.name();
                 String rightName = right.name() == null ? "" : right.name();
                 return leftName.compareToIgnoreCase(rightName);
@@ -62,9 +58,7 @@ public class NodeToolService {
         return toolSyncService.syncAllToNode(nodeId);
     }
 
-    private static boolean isSystemTool(String name) {
-        return name != null && (name.startsWith("node_job_") || "hello-check".equals(name));
-    }
+
 
     private static String message(Throwable throwable) {
         if (throwable == null) {

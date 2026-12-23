@@ -1,52 +1,85 @@
 server:
-  address: localhost
+  address: ${NODE_BIND_ADDRESS:127.0.0.1}
   port: 9011
+  max-http-request-header-size: 16KB
 
 spring:
   application:
-    name: mcp-server
+    name: hunting-node
+  threads:
+    virtual:
+      enabled: true
   ai:
     mcp:
       server:
-        name: mcp-server
-        version: 0.0.1
-        type: SYNC
-        protocol: STREAMABLE
-        instructions: "A sample MCP server exposing a greeting tool."
-        streamable-http:
-          mcp-endpoint: /mcp
+        protocol: STATELESS
+        # The node owns /mcp to preserve HTTP header routing and business-session ownership.
+
+app:
+  browser:
+    # 逻辑会话闲置超过该时长（毫秒）后释放上下文（浏览器进程保留复用）
+    session-idle-timeout-ms: 600000
+    # 浏览器实例空闲超过该时长（毫秒）后真正退出
+    browser-idle-timeout-ms: 1800000
+    # 回收扫描间隔与首次延迟（毫秒）
+    idle-evict-interval-ms: 60000
+    idle-evict-initial-delay-ms: 60000
+    # 枚举系统安装的 Chrome / Edge，使用第一个找到的浏览器，通过原生 CDP（非 Selenium）驱动
+    page-load-timeout-ms: 30000
+    # 基于 CDP Network 域的在途请求监测（requestWillBeSent/loadingFinished/loadingFailed）
+    network:
+      enabled: ${BROWSER_NETWORK_MONITOR_ENABLED:true}
+      # 在途请求集合清空后需连续静默的时长（毫秒），避免接口分批发出时瞬间归零误放行
+      quiet-window-ms: ${BROWSER_NETWORK_QUIET_WINDOW_MS:1000}
+      # 长时间未收到完成事件（如事件丢失）的请求残留超时清理（毫秒）
+      stale-request-ttl-ms: ${BROWSER_NETWORK_STALE_TTL_MS:120000}
+      # 忽略的 URL 关键字（逗号分隔，小写包含匹配）：埋点/心跳/轮询/推送等
+      ignored-keywords: ${BROWSER_NETWORK_IGNORED_KEYWORDS:/push/,/heartbeat,/analytics,/track,/monitor,/beacon}
+    # 拟人化操作：随机等待、曲线鼠标轨迹、逐字输入、分段滚轮
+    humanize:
+      enabled: ${BROWSER_HUMANIZE_ENABLED:true}
+      # 每次操作前的随机停顿（毫秒）
+      action-delay-min-ms: ${BROWSER_HUMANIZE_ACTION_DELAY_MIN_MS:120}
+      action-delay-max-ms: ${BROWSER_HUMANIZE_ACTION_DELAY_MAX_MS:420}
+      # 鼠标轨迹每步之间的随机间隔（毫秒）
+      mouse-step-delay-min-ms: ${BROWSER_HUMANIZE_MOUSE_STEP_DELAY_MIN_MS:8}
+      mouse-step-delay-max-ms: ${BROWSER_HUMANIZE_MOUSE_STEP_DELAY_MAX_MS:26}
+      # 鼠标按下到抬起的随机按压时长（毫秒）
+      click-hold-min-ms: ${BROWSER_HUMANIZE_CLICK_HOLD_MIN_MS:55}
+      click-hold-max-ms: ${BROWSER_HUMANIZE_CLICK_HOLD_MAX_MS:140}
+      # 悬停后停留时长（毫秒）
+      hover-dwell-min-ms: ${BROWSER_HUMANIZE_HOVER_DWELL_MIN_MS:80}
+      hover-dwell-max-ms: ${BROWSER_HUMANIZE_HOVER_DWELL_MAX_MS:260}
+      # 相邻字符输入间隔与偶发长停顿概率（毫秒）
+      key-delay-min-ms: ${BROWSER_HUMANIZE_KEY_DELAY_MIN_MS:45}
+      key-delay-max-ms: ${BROWSER_HUMANIZE_KEY_DELAY_MAX_MS:135}
+      key-pause-probability: ${BROWSER_HUMANIZE_KEY_PAUSE_PROBABILITY:0.08}
+      key-pause-min-ms: ${BROWSER_HUMANIZE_KEY_PAUSE_MIN_MS:220}
+      key-pause-max-ms: ${BROWSER_HUMANIZE_KEY_PAUSE_MAX_MS:600}
+      # 单键按住时长（毫秒）
+      key-hold-min-ms: ${BROWSER_HUMANIZE_KEY_HOLD_MIN_MS:25}
+      key-hold-max-ms: ${BROWSER_HUMANIZE_KEY_HOLD_MAX_MS:65}
+      # 滚轮单步滚动像素与步间停顿（毫秒）
+      scroll-step-min-px: ${BROWSER_HUMANIZE_SCROLL_STEP_MIN_PX:90}
+      scroll-step-max-px: ${BROWSER_HUMANIZE_SCROLL_STEP_MAX_PX:260}
+      scroll-step-delay-min-ms: ${BROWSER_HUMANIZE_SCROLL_STEP_DELAY_MIN_MS:40}
+      scroll-step-delay-max-ms: ${BROWSER_HUMANIZE_SCROLL_STEP_DELAY_MAX_MS:130}
 
 hunting:
-  mcp:
-    # 节点 MCP 端点的 API Key。必须与服务端 t_edge_node.api_key 中的值一致。
-    # 请求头 X-API-Key（也兼容 Authorization: Bearer）。
-    api-key: ${MCP_API_KEY:12345678}
-  jobs:
-    # 已完成异步作业及其结果的保留时间，便于服务端轮询；过期后 job_status 返回 UNKNOWN。
-    result-retention-minutes: ${NODE_JOB_RETENTION_MINUTES:60}
-  files:
-    # 简历文件下载目录与上传到 hunting-server 的接口地址（节点 API Key 复用 hunting.mcp.api-key）。
-    upload-url: ${HUNTING_SERVER_UPLOAD_URL:http://127.0.0.1:18080/internal/resume-files}
-    max-file-size-mb: ${HUNTING_RESUME_MAX_MB:20}
-    connect-timeout-ms: ${HUNTING_UPLOAD_CONNECT_TIMEOUT_MS:3000}
-    read-timeout-ms: ${HUNTING_UPLOAD_READ_TIMEOUT_MS:30000}
   tools:
-    # 节点启动完成后，从中心服务拉取一次全部已启用 Groovy 工具。
+    # 节点启动后从 hunting-server 拉取全部已启用 Groovy 脚本
     source:
       enabled: ${GROOVY_TOOLS_PULL_ENABLED:true}
       url: ${GROOVY_TOOLS_PULL_URL:http://127.0.0.1:18080/internal/groovy-tools}
       token: ${GROOVY_TOOLS_PULL_TOKEN:${GROOVY_TOOLS_WEBHOOK_TOKEN:12345678}}
       connect-timeout-ms: ${GROOVY_TOOLS_PULL_CONNECT_TIMEOUT_MS:2000}
       read-timeout-ms: ${GROOVY_TOOLS_PULL_READ_TIMEOUT_MS:5000}
+    # hunting-server 脚本增删改/启停后推送的热更新 Webhook
     webhook:
-      enabled: true
-      path: /internal/tools/webhook
-      # 请求头 X-Webhook-Token 必须匹配；生产建议用环境变量覆盖
+      enabled: ${GROOVY_TOOLS_WEBHOOK_ENABLED:true}
+      path: ${GROOVY_TOOLS_WEBHOOK_PATH:/internal/tools/webhook}
       token: ${GROOVY_TOOLS_WEBHOOK_TOKEN:12345678}
-    # 被动校验兜底：定时重扫脚本指纹，防止 Webhook 丢失
+    # 定时重扫兜底，按 md5 跳过未变更脚本
     poll:
-      enabled: true
-      interval-ms: 30000
-
-browser:
-  default-browser: "${BROWSER_BINARY:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe}"
+      enabled: ${GROOVY_TOOLS_POLL_ENABLED:true}
+      interval-ms: ${GROOVY_TOOLS_POLL_INTERVAL_MS:30000}
