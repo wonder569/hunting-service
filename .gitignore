@@ -25,7 +25,8 @@ Chrome159
 /target
 node_modules
 .idea
-.github
+# 只忽略工具生成的运行时目录，CI 工作流（.github/workflows）必须入库
+.github/modernize/
 .vscode
 
 *.iml

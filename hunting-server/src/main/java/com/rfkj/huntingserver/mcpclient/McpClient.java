@@ -1,8 +1,13 @@
 package com.rfkj.huntingserver.mcpclient;
 
+import com.rfkj.huntingcommon.ResourceKeys;
+import com.rfkj.huntingserver.entity.Account;
+import com.rfkj.huntingserver.entity.Channel;
 import com.rfkj.huntingserver.entity.EdgeNode;
+import com.rfkj.huntingserver.repo.AccountRepo;
+import com.rfkj.huntingserver.repo.ChannelRepo;
+import com.rfkj.huntingserver.repo.EdgeNodeRepo;
 import com.rfkj.huntingserver.scheduling.GroovySchedulerProperties;
-import com.rfkj.huntingserver.service.EdgeNodeService;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import jakarta.annotation.PreDestroy;
@@ -10,85 +15,153 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
 import java.net.http.HttpRequest;
 import java.time.Duration;
-import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * MCP Client 管理器：按 account + channel 维护唯一客户端实例。
+ * 节点 MCP 客户端的唯一管理器：按 nodeId 池化连接，按账号 + 渠道解析节点。
  *
- * <p>同一 account + channel 对应同一资源键，只保留一个 McpSyncClient；重复获取返回同一实例，
- * 不会重复创建连接。支持显式销毁单个客户端或全部客户端。</p>
+ * <p>同一节点只保留一个 {@link McpSyncClient}；节点 URL / API Key / 端点变化时按签名自动重建。
+ * 连接的创建与初始化只在「按节点的互斥锁」内进行，不占用 ConcurrentHashMap 的桶锁，
+ * 因此不同节点可以并行初始化，慢节点也不会阻塞其它节点的缓存读取。</p>
+ *
+ * <p>账号 + 渠道 → 资源键使用 {@link ResourceKeys}，与节点侧 Profile 目录规则完全一致。</p>
  */
 @Component
 public class McpClient {
 
     private static final Logger log = LoggerFactory.getLogger(McpClient.class);
 
-    private final EdgeNodeService edgeNodeService;
+    private final EdgeNodeRepo nodes;
+    private final AccountRepo accounts;
+    private final ChannelRepo channels;
     private final GroovySchedulerProperties properties;
-    private final ConcurrentHashMap<String, Entry> clients = new ConcurrentHashMap<>();
 
-    public McpClient(EdgeNodeService edgeNodeService, GroovySchedulerProperties properties) {
-        this.edgeNodeService = edgeNodeService;
+    private final ConcurrentHashMap<Integer, Entry> clients = new ConcurrentHashMap<>();
+    // 锁的生命周期独立于客户端缓存：invalidate 不删锁，避免并发下重建锁导致互斥失效
+    private final ConcurrentHashMap<Integer, ReentrantLock> locks = new ConcurrentHashMap<>();
+
+    public McpClient(EdgeNodeRepo nodes,
+                     AccountRepo accounts,
+                     ChannelRepo channels,
+                     GroovySchedulerProperties properties) {
+        this.nodes = nodes;
+        this.accounts = accounts;
+        this.channels = channels;
         this.properties = properties;
     }
 
     /**
-     * 获取 account + channel 对应的客户端：不存在则创建，已存在直接返回同一实例。
+     * 获取账号 + 渠道对应的客户端：先按账号渠道定位绑定节点，再复用该节点的池化连接。
+     * 渠道接受完整 URL 或裸域名，按 host 匹配，因此协议/路径/大小写差异不影响定位。
      */
     public McpSyncClient getClient(String account, String channel) {
-        String acc = normalizeAccount(account);
-        String chn = normalizeChannel(channel);
-        String key = resourceKey(acc, chn);
-        return clients.compute(key, (k, existing) -> {
-            if (existing != null) {
-                return existing;
-            }
-            EdgeNode node = edgeNodeService.findByAccountAndChannel(acc, chn);
-            if (node == null) {
-                throw new IllegalStateException("未找到可用节点：account=" + acc + ", channel=" + chn);
-            }
-            McpSyncClient created = buildClient(node, key);
-            return new Entry(created);
-        }).client;
+        return forNode(resolveNode(account, channel));
     }
 
-    /**
-     * 销毁 account + channel 对应的客户端并关闭连接。不存在时返回 false。
-     */
-    public boolean destroy(String account, String channel) {
-        String key = resourceKey(account, channel);
-        Entry removed = clients.remove(key);
-        if (removed == null) return false;
-        closeQuietly(removed.client, key);
-        return true;
+    /** 按节点主键获取池化客户端。 */
+    public McpSyncClient forNode(Integer nodeId) {
+        EdgeNode node = nodes.findById(nodeId)
+                .orElseThrow(() -> new IllegalArgumentException("节点不存在：" + nodeId));
+        return forNode(node);
     }
-    /**
-     * 销毁全部客户端。
-     */
-    @PreDestroy
-    public void destroyAll() {
-        for (String key : clients.keySet()) {
-            Entry removed = clients.remove(key);
-            if (removed != null) {
-                closeQuietly(removed.client, key);
+
+    /** 按节点记录获取池化客户端；配置签名变化时自动重建。 */
+    public McpSyncClient forNode(EdgeNode node) {
+        Integer nodeId = node.getId();
+        String nodeUrl = requireNodeUrl(node);
+        String apiKey = requireApiKey(node);
+        String endpoint = properties.getNodeMcpEndpoint();
+        String signature = nodeUrl + "\n" + apiKey + "\n" + endpoint;
+
+        Entry existing = clients.get(nodeId);
+        if (existing != null && existing.signature.equals(signature)) {
+            return existing.client;
+        }
+        ReentrantLock lock = locks.computeIfAbsent(nodeId, k -> new ReentrantLock());
+        lock.lock();
+        try {
+            existing = clients.get(nodeId);
+            if (existing != null && existing.signature.equals(signature)) {
+                return existing.client;
             }
+            if (existing != null) {
+                log.info("节点 MCP 配置已变更，重建客户端 node={}", nodeId);
+                closeQuietly(existing.client, nodeId);
+            }
+            McpSyncClient created = buildClient(nodeId, nodeUrl, apiKey, endpoint);
+            clients.put(nodeId, new Entry(created, signature));
+            return created;
+        } finally {
+            lock.unlock();
         }
     }
 
+    /** 销毁账号 + 渠道对应节点的客户端。节点不存在或没有缓存时返回 false。 */
+    public boolean destroy(String account, String channel) {
+        EdgeNode node;
+        try {
+            node = resolveNode(account, channel);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return invalidate(node.getId());
+    }
 
+    /** 丢弃节点客户端（连接失效、节点重启或配置变更时调用），下次获取会重新初始化。 */
+    public boolean invalidate(Integer nodeId) {
+        Entry removed = clients.remove(nodeId);
+        if (removed == null) {
+            return false;
+        }
+        closeQuietly(removed.client, nodeId);
+        return true;
+    }
 
-    private McpSyncClient buildClient(EdgeNode node, String key) {
-        String nodeUrl = node.getNodeUrl().trim();
-        String apiKey = node.getApiKey().trim();
-        String endpoint = node.getEndpoint().trim();
+    @PreDestroy
+    public void destroyAll() {
+        for (Integer nodeId : clients.keySet()) {
+            invalidate(nodeId);
+        }
+    }
+
+    /**
+     * 按账号 + 渠道定位绑定节点：遍历该账号在各渠道下的记录，用统一的渠道键比较，
+     * 命中后返回账号绑定的节点。避免 SQL join 在多账号同渠道时返回多行。
+     */
+    private EdgeNode resolveNode(String account, String channel) {
+        if (account == null || account.isBlank()) {
+            throw new IllegalArgumentException("账号不能为空");
+        }
+        String acc = account.trim();
+        String targetKey = ResourceKeys.channelKey(channel);
+        for (Account candidate : accounts.findByAccountNumberOrderByIdAsc(acc)) {
+            if (candidate.getRelateChannel() == null || candidate.getRelateEdgeNode() == null) {
+                continue;
+            }
+            Channel candidateChannel = channels.findById(candidate.getRelateChannel()).orElse(null);
+            if (candidateChannel == null || candidateChannel.getChannelUrl() == null
+                    || candidateChannel.getChannelUrl().isBlank()) {
+                continue;
+            }
+            if (!targetKey.equals(ResourceKeys.channelKey(candidateChannel.getChannelUrl()))) {
+                continue;
+            }
+            EdgeNode node = nodes.findById(candidate.getRelateEdgeNode()).orElse(null);
+            if (node != null) {
+                return node;
+            }
+        }
+        throw new IllegalStateException("未找到可用节点：account=" + acc + ", channel=" + channel);
+    }
+
+    private McpSyncClient buildClient(Integer nodeId, String nodeUrl, String apiKey, String endpoint) {
         Duration initTimeout = Duration.ofSeconds(Math.max(1, properties.getMcpInitializationTimeoutSeconds()));
         Duration requestTimeout = Duration.ofSeconds(Math.max(1, properties.getMcpRequestTimeoutSeconds()));
-        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                .header("X-MCP-Token", apiKey);
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder().header("X-MCP-Token", apiKey);
         HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport
                 .builder(nodeUrl)
                 .endpoint(endpoint)
@@ -101,74 +174,63 @@ public class McpClient {
                 .build();
         try {
             client.initialize();
-            log.info("MCP client 已创建 key={}, node={}", key, nodeUrl);
+            log.info("MCP client 已创建 node={}, url={}", nodeId, nodeUrl);
             return client;
         } catch (RuntimeException e) {
-            closeQuietly(client, key);
-            log.warn("连接节点 MCP 失败 key={}, url={}: {}", key, nodeUrl, describe(e));
-            throw new IllegalStateException("连接节点 MCP 失败：key=" + key + ", url=" + nodeUrl
-                    + ", " + describe(e), e);
+            closeQuietly(client, nodeId);
+            log.warn("连接节点 MCP 失败 node={}, url={}: {}", nodeId, nodeUrl, describe(e));
+            throw new IllegalStateException("连接节点 MCP 失败：node=" + nodeId
+                    + ", url=" + nodeUrl + ", " + describe(e), e);
         }
     }
 
-
-
-
-
-    /** 资源键：account_channel（渠道为规范化的域名，点替换为下划线）。 */
-    private static String resourceKey(String account, String channel) {
-        String acc = normalizeAccount(account);
-        String chn = normalizeChannel(channel);
-        if (acc.length() + 1 + chn.length() > 240) {
-            throw new IllegalArgumentException("节点渠道与账号组合过长，标识不能超过 240 个字符");
+    private static String requireNodeUrl(EdgeNode node) {
+        String nodeUrl = node.getNodeUrl() == null ? "" : node.getNodeUrl().trim();
+        URI uri;
+        try {
+            uri = URI.create(nodeUrl);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("节点 URL 无效：" + node.getId(), e);
         }
-        return acc + "_" + chn.replace('.', '_');
+        if (uri.getHost() == null
+                || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
+            throw new IllegalStateException("节点 URL 必须是 HTTP(S) 地址：" + node.getId());
+        }
+        return nodeUrl;
     }
 
-    /** 规范化并校验节点账号：手机号数字串，最长 32 位。 */
-    public static String normalizeAccount(String account) {
-        if (account == null || !account.matches("[0-9]{1,32}")) {
-            throw new IllegalArgumentException("节点账号必须为手机号数字串，最长32位");
+    private static String requireApiKey(EdgeNode node) {
+        String apiKey = node.getApiKey();
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IllegalStateException("节点未配置 API Key：" + node.getId());
         }
-        return account;
+        return apiKey.trim();
     }
 
-    /** 规范化并校验节点渠道：仅允许域名，不允许协议、路径、端口或下划线。 */
-    public static String normalizeChannel(String channel) {
-        if (channel == null || channel.isBlank()) {
-            throw new IllegalArgumentException("节点渠道不能为空");
-        }
-        String value = channel.trim().toLowerCase(Locale.ROOT);
-        if (value.length() > 253 || !value.contains(".") || value.matches("[0-9.]+")) {
-            throw new IllegalArgumentException("节点渠道必须为域名，不允许协议、路径或端口");
-        }
-        for (String label : value.split("\\.", -1)) {
-            if (!label.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) {
-                throw new IllegalArgumentException("节点渠道必须为域名，不允许协议、路径、端口或下划线");
-            }
-        }
-        return value;
-    }
-
-    private static void closeQuietly(McpSyncClient client, String key) {
+    private static void closeQuietly(McpSyncClient client, Integer nodeId) {
         try {
             client.close();
         } catch (Exception e) {
-            log.warn("关闭 MCP client 失败 key={}: {}", key, describe(e));
+            log.warn("关闭 MCP client 失败 node={}: {}", nodeId, describe(e));
         }
     }
 
     private static String describe(Throwable e) {
         Throwable root = e;
-        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
         return root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
     }
 
+    /** 缓存项：客户端 + 建立时的配置签名，用于判断配置是否变更。 */
     private static final class Entry {
         final McpSyncClient client;
+        final String signature;
 
-        Entry(McpSyncClient client) {
+        Entry(McpSyncClient client, String signature) {
             this.client = client;
+            this.signature = signature;
         }
     }
 }

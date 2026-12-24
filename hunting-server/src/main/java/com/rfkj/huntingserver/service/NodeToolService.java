@@ -5,7 +5,7 @@ import com.rfkj.huntingserver.dto.NodeToolSyncResult;
 import com.rfkj.huntingserver.dto.NodeToolsView;
 import com.rfkj.huntingserver.entity.EdgeNode;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
-import com.rfkj.huntingserver.scheduling.NodeMcpClients;
+import com.rfkj.huntingserver.mcpclient.NodeMcpClients;
 import com.rfkj.huntingserver.web.ApiException;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.stereotype.Service;
@@ -13,12 +13,16 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 节点工具管理服务：读取节点实时注册的 MCP 工具，并触发全量脚本同步。
  */
 @Service
 public class NodeToolService {
+
+    /** 节点内置工具（非数据库脚本），前端据此禁用编辑/删除入口。 */
+    private static final Set<String> SYSTEM_TOOL_NAMES = Set.of(NodeMcpClients.HEALTH_TOOL);
 
     private final EdgeNodeRepo nodes;
     private final NodeMcpClients nodeMcpClients;
@@ -40,7 +44,7 @@ public class NodeToolService {
             tools = new ArrayList<>();
             for (McpSchema.Tool tool : nodeMcpClients.listToolDefinitions(nodeId)) {
                 tools.add(new NodeToolItem(tool.name(), tool.title(), tool.description(),
-                        tool.inputSchema()));
+                        tool.inputSchema(), SYSTEM_TOOL_NAMES.contains(tool.name())));
             }
             tools.sort((left, right) -> {
                 String leftName = left.name() == null ? "" : left.name();

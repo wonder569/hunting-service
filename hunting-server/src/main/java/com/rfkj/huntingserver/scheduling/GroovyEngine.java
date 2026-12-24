@@ -1,10 +1,13 @@
 package com.rfkj.huntingserver.scheduling;
 
+import com.rfkj.huntingserver.entity.ScheduledTask;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import groovy.lang.Binding;
 import groovy.lang.GroovyClassLoader;
 import groovy.lang.Script;
+import org.codehaus.groovy.control.CompilationFailedException;
 import org.codehaus.groovy.runtime.InvokerHelper;
 import org.springframework.stereotype.Component;
 
@@ -48,9 +51,21 @@ public class GroovyEngine {
             if (!Script.class.isAssignableFrom(type)) {
                 throw new IllegalArgumentException("请输入可执行的 Groovy 脚本，不能只有类定义");
             }
+        } catch (CompilationFailedException e) {
+            // Groovy 编译错误是 RuntimeException，不接住会把整段编译诊断直接抛给调用方
+            throw new IllegalArgumentException("Groovy 脚本编译失败：" + rootMessage(e), e);
         } catch (IOException e) {
-            throw new IllegalStateException("Groovy 脚本编译失败", e);
+            throw new IllegalArgumentException("Groovy 脚本编译失败：" + rootMessage(e), e);
         }
+    }
+
+    private static String rootMessage(Throwable e) {
+        Throwable cur = e;
+        while (cur.getCause() != null && cur.getCause() != cur) {
+            cur = cur.getCause();
+        }
+        String message = cur.getMessage();
+        return message == null || message.isBlank() ? cur.getClass().getSimpleName() : message.trim();
     }
 
     /**

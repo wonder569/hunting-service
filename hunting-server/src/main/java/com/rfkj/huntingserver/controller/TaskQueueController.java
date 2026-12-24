@@ -1,9 +1,10 @@
 package com.rfkj.huntingserver.controller;
 
 import com.rfkj.huntingserver.dto.PageResult;
+import com.rfkj.huntingserver.dto.TaskAttemptRequest;
 import com.rfkj.huntingserver.entity.TaskAttempt;
-import com.rfkj.huntingserver.task.TaskAttemptRequest;
-import com.rfkj.huntingserver.task.TaskQueueService;
+import com.rfkj.huntingserver.scheduling.TaskDispatcher;
+import com.rfkj.huntingserver.service.TaskQueueService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;

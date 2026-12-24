@@ -1,8 +1,8 @@
 package com.rfkj.huntingnode.runtime;
 
+import com.rfkj.huntingcommon.ResourceKeys;
 import com.rfkj.huntingnode.cdpsdk.ChromeBrowser;
 import com.rfkj.huntingnode.cdpsdk.SystemBrowserResolver;
-import com.rfkj.huntingnode.util.NetUtil;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +34,10 @@ public class BrowserCore {
     @Value("${app.browser.page-load-timeout-ms:30000}")
     private long pageLoadTimeoutMs = 30000;
 
+    /** 点击后探测是否发生导航的窗口；SPA 站点可调大（如 300~500）以免漏判跳转。 */
+    @Value("${app.browser.click-nav-probe-ms:150}")
+    private long clickNavProbeMs = 150;
+
     @Value("${app.browser.network.enabled:true}")
     private boolean networkMonitorEnabled = true;
 
@@ -42,6 +46,10 @@ public class BrowserCore {
 
     @Value("${app.browser.network.stale-request-ttl-ms:120000}")
     private long networkStaleRequestTtlMs = 120000;
+
+    /** 在途超过该时长的 XHR/Fetch 视为长请求（长轮询等），不阻塞网络空闲判定；<=0 关闭该判定。 */
+    @Value("${app.browser.network.long-request-ms:10000}")
+    private long networkLongRequestMs = 10000;
 
     @Value("${app.browser.network.ignored-keywords:/push/,/heartbeat,/analytics,/track,/monitor,/beacon}")
     private String networkIgnoredKeywords = "/push/,/heartbeat,/analytics,/track,/monitor,/beacon";
@@ -52,6 +60,14 @@ public class BrowserCore {
 
     HumanBehavior humanBehavior() {
         return humanBehavior != null ? humanBehavior : HumanBehavior.defaults();
+    }
+
+    /** 页面锚点策略（Spring 注入；单测直接 new 时退回默认值） */
+    @Autowired(required = false)
+    private AnchorPolicy anchorPolicy;
+
+    public AnchorPolicy anchorPolicy() {
+        return anchorPolicy != null ? anchorPolicy : AnchorPolicy.defaults();
     }
 
     private volatile String resolvedChromeBinary;
@@ -82,13 +98,22 @@ public class BrowserCore {
      * 已有浏览器实例时直接复用，不会重复启停浏览器。
      */
     public String createSession(String account, String channel) {
-        String handleKey = account + "_" + NetUtil.getKey(channel);
+        // 资源键规则由 hunting-common 统一提供，服务端 MCP 客户端缓存键使用同一规则
+        String handleKey = ResourceKeys.profileKey(account, channel);
         ReentrantLock lock = lockOf(handleKey);
         lock.lock();
         try {
             if (sessions.containsKey(handleKey)) return handleKey;
             BrowserInstance browser = browsers.get(handleKey);
             if (browser == null || browser.isClosed()) {
+                // 连接断开/进程退出的死实例必须先 quit，回收 WebSocket、HttpClient 与残留子进程
+                if (browser != null) {
+                    try {
+                        browser.quit();
+                    } catch (Exception e) {
+                        log.debug("回收失效浏览器实例失败: key={}, msg={}", handleKey, e.getMessage());
+                    }
+                }
                 browser = launchBrowser(handleKey, channel);
                 browsers.put(handleKey, browser);
             }
@@ -111,11 +136,14 @@ public class BrowserCore {
      * 启动原生 Chrome 并通过 CDP 驱动：Profile 持久化在 ${user.home}/.hunting/profiles/<resourceKey>/。
      */
     BrowserInstance launchBrowser(String handleKey, String channel) {
-        Path profileDir = Paths.get(System.getProperty("user.home"), ".hunting", "profiles", handleKey);
+        Path profileRoot = Paths.get(System.getProperty("user.home"), ".hunting", "profiles");
+        // 目录定位与穿越校验同样走 hunting-common，避免节点/服务端各写一套路径规则
+        Path profileDir = ResourceKeys.resolveProfileDirectory(profileRoot, handleKey);
         ChromeBrowser page = ChromeBrowser.launch(resolveChromeBinary(), profileDir, pageLoadTimeoutMs);
         try {
+            page.setClickNavProbeMs(clickNavProbeMs);
             NetworkMonitor monitor = createNetworkMonitor(page);
-            return new BrowserInstance(handleKey, page, toHomeUrl(channel), monitor);
+            return new BrowserInstance(handleKey, page, toHomeUrl(channel), monitor, anchorPolicy());
         } catch (RuntimeException e) {
             try {
                 page.close();
@@ -127,19 +155,26 @@ public class BrowserCore {
 
     private NetworkMonitor createNetworkMonitor(ChromeBrowser page) {
         if (!networkMonitorEnabled) return null;
+        NetworkMonitor monitor = null;
         try {
-            page.enableNetwork();
             List<String> keywords = new ArrayList<>();
             if (networkIgnoredKeywords != null) {
                 for (String keyword : networkIgnoredKeywords.split(",")) {
                     if (!keyword.isBlank()) keywords.add(keyword.trim());
                 }
             }
-            NetworkMonitor monitor = new NetworkMonitor(page.getConnection(), page.getSessionId(),
-                    keywords, networkQuietWindowMs, networkStaleRequestTtlMs);
-            log.info("CDP network monitor enabled, quietWindow={}ms, ignoredKeywords={}", networkQuietWindowMs, keywords);
+            // 绑定 page 而非固定 sessionId：脚本切标签页后监测自动跟随新会话
+            monitor = new NetworkMonitor(page, keywords, networkQuietWindowMs,
+                    networkStaleRequestTtlMs, networkLongRequestMs);
+            // 先注册监听再启用 Network 域，避免 enable 与订阅之间到达的首个请求被漏掉
+            page.enableNetwork();
+            log.info("CDP network monitor enabled, quietWindow={}ms, longRequest={}ms, ignoredKeywords={}",
+                    networkQuietWindowMs, networkLongRequestMs, keywords);
             return monitor;
         } catch (Exception e) {
+            if (monitor != null) {
+                monitor.close();
+            }
             log.warn("CDP network monitor unavailable: {}", e.getMessage());
             return null;
         }

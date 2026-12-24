@@ -1,5 +1,6 @@
 package com.rfkj.huntingserver.service;
 
+import com.rfkj.huntingcommon.ResourceKeys;
 import com.rfkj.huntingserver.dto.PageResult;
 import com.rfkj.huntingserver.entity.Account;
 import com.rfkj.huntingserver.repo.AccountRepo;
@@ -115,8 +116,8 @@ public class AccountService {
         var channel = channelRepo.findById(input.getRelateChannel())
                 .orElseThrow(() -> ApiException.badRequest("关联渠道不存在"));
         try {
-            com.rfkj.huntingserver.mcpclient.McpClient.normalizeAccount(number);
-            com.rfkj.huntingserver.mcpclient.McpClient.normalizeChannel(channel.getChannelUrl());
+            // 账号 + 渠道必须能生成合法的资源键（节点 Profile 目录与服务端 MCP 缓存共用同一规则）
+            ResourceKeys.profileKey(number, channel.getChannelUrl());
         } catch (IllegalArgumentException e) {
             throw ApiException.badRequest(e.getMessage());
         }

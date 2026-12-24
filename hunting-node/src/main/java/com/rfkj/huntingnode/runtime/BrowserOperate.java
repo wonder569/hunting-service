@@ -8,17 +8,30 @@ import groovy.lang.Closure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
  * Groovy 脚本可用的浏览器操作门面（白名单）：只暴露页面操作与查询方法，
- * 不暴露 CDP 连接 / BrowserSession，脚本无法关闭浏览器、切窗口或操作池中实例。
+ * 不暴露 CDP 连接 / BrowserSession，脚本无法关闭浏览器或操作池中实例；
+ * 标签页列举与切换在白名单内（listTabs / switchTab），切换后页面操作与网络监测都跟随新标签页。
  * 所有方法都必须在 {@link BrowserManage} 的 with/withSession 闭包内同步调用；
  * 闭包返回后句柄即失效，避免脚本把对象存到外部绕过会话锁。
  *
  * <p>底层通过原生 CDP（{@link ChromeBrowser}）驱动 Chrome，不依赖 Selenium/WebDriver。</p>
+ *
+ * <p>{@link #open(String)} 是幂等的"确保落在该页面"语义：锚点已就绪就零导航直接返回，
+ * 不满足才分级回锚（点站内链接 → 页面内 location.assign → Page.navigate 兜底），
+ * 避免每次任务都重复整页刷新同一地址这一明显自动化特征。确实需要冷启动时用 {@link #openFresh(String)}。</p>
  */
 public class BrowserOperate {
 
@@ -26,6 +39,19 @@ public class BrowserOperate {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final long POLL_INTERVAL_MS = 200;
+
+    /** 锚点未立即就绪时的短暂宽限：等文档/菜单异步渲染，而不是为了等渲染再刷一次整页。 */
+    private static final long ANCHOR_GRACE_MS = 2000;
+
+    /** 导航后轮询地址是否稳定的间隔。 */
+    private static final long SETTLE_POLL_MS = 200;
+    /** 连续多少次读到同一地址才算落定（约 600ms 稳定期）。 */
+    private static final int SETTLE_STABLE_READS = 3;
+    /** 等待地址稳定的总上限：SPA 客户端跳转再慢也不超过这个窗口。 */
+    private static final long SETTLE_MAX_WAIT_MS = 3000;
+
+    /** 站内链接候选上限：避免大页面把整份链接表传回节点。 */
+    private static final int LINK_CANDIDATE_CAP = 300;
 
     /** 在页面内查找第一个可见元素，返回元素或 null。 */
     private static final String FIND_VISIBLE_FN = """
@@ -88,18 +114,64 @@ public class BrowserOperate {
             }
             """;
 
+    /** 收集同域可见链接候选（索引 + 绝对地址 + 文本 + 是否含图标）；归一化匹配与打分统一在 Java 侧做。 */
+    private static final String LINK_CANDIDATES_FN = """
+            function (host, cap) {
+              var out = [];
+              var list = document.querySelectorAll('a[href]');
+              for (var i = 0; i < list.length && out.length < cap; i++) {
+                var el = list[i];
+                if (el.target && el.target !== '_self') continue;
+                if (el.hasAttribute('download')) continue;
+                if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') continue;
+                var u;
+                try { u = new URL(el.href, location.href); } catch (e) { continue; }
+                if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+                if (u.hostname.toLowerCase() !== host) continue;
+                var rect = el.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                var style = window.getComputedStyle(el);
+                if (!style || style.visibility === 'hidden' || style.display === 'none') continue;
+                var label = (el.innerText || el.textContent || '').trim().slice(0, 40);
+                out.push({ i: i, href: u.href, label: label, logo: !!el.querySelector('img,svg') });
+              }
+              return out;
+            }
+            """;
+
+    /** 按索引取回链接元素并复核地址：两次调用之间 DOM 被重渲染时返回 null，调用方降级到下一策略。 */
+    private static final String PICK_LINK_FN = """
+            function (index, expectedHref) {
+              var list = document.querySelectorAll('a[href]');
+              var el = list[index];
+              if (!el) return null;
+              var u;
+              try { u = new URL(el.href, location.href); } catch (e) { return null; }
+              if (u.href !== expectedHref) return null;
+              var rect = el.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return null;
+              return el;
+            }
+            """;
+
     private final BrowserSession session;
     private final HumanBehavior human;
+    private final AnchorPolicy anchor;
 
     private volatile boolean active = true;
 
     BrowserOperate(BrowserSession session) {
-        this(session, HumanBehavior.defaults());
+        this(session, HumanBehavior.defaults(), AnchorPolicy.defaults());
     }
 
     BrowserOperate(BrowserSession session, HumanBehavior human) {
+        this(session, human, AnchorPolicy.defaults());
+    }
+
+    BrowserOperate(BrowserSession session, HumanBehavior human, AnchorPolicy anchor) {
         this.session = session;
         this.human = human != null ? human : HumanBehavior.defaults();
+        this.anchor = anchor != null ? anchor : AnchorPolicy.defaults();
     }
 
     /** 闭包结束后由 BrowserManage 调用，使泄漏到外部的句柄不可再使用。 */
@@ -138,18 +210,26 @@ public class BrowserOperate {
         }
     }
 
-    /** 打开页面（无协议时自动补 https://），返回最终地址（可能已重定向）。 */
+    /**
+     * 确保落在目标页面（无协议时自动补 https://），返回最终地址（可能已重定向）。
+     *
+     * <p>幂等语义：锚点已就绪则零导航直接返回，不重复整页刷新同一地址。
+     * 未就绪时分级回锚：点站内指向目标的链接（有 user activation 与 Referer，最像真人）
+     * → 页面内 location.assign（保留 Referer）→ Page.navigate 兜底。</p>
+     *
+     * <p>确实需要重新冷启动（登录态切换、页面卡死）时用 {@link #openFresh(String)}。</p>
+     */
     public String open(String url) {
-        String target = url == null ? "" : url.trim();
-        if (target.isEmpty()) {
-            throw new IllegalArgumentException("url 不能为空");
-        }
-        if (!target.contains("://")) {
-            target = "https://" + target;
-        }
+        String target = absoluteUrl(url);
         ChromeBrowser p = page();
+        String normalizedTarget = normalizeUrl(target);
+        if (atAnchor(p, target, normalizedTarget)) {
+            log.debug("锚点已就绪，跳过导航: {}", target);
+            return p.currentUrl();
+        }
         human.pauseBeforeAction();
-        p.navigate(target);
+        navigateTo(p, target, normalizedTarget);
+        rememberSettled(p, normalizedTarget);
         return p.currentUrl();
     }
 
@@ -163,6 +243,321 @@ public class BrowserOperate {
             page().releaseObject(awaitVisibleObjectId(readySelector, timeoutSeconds));
         }
         return page().currentUrl();
+    }
+
+    /**
+     * 强制重新整页加载目标页（open 的旧语义）：用于登录态切换、页面卡死等确实需要冷启动的场景。
+     * 常规流程请用 {@link #open(String)}，避免重复刷新同一地址。
+     */
+    public String openFresh(String url) {
+        String target = absoluteUrl(url);
+        ChromeBrowser p = page();
+        human.pauseBeforeAction();
+        p.navigate(target);
+        rememberSettled(p, normalizeUrl(target));
+        return p.currentUrl();
+    }
+
+    // ---------------------------------------------------------------- anchor / navigation
+
+    private static String absoluteUrl(String url) {
+        String target = url == null ? "" : url.trim();
+        if (target.isEmpty()) {
+            throw new IllegalArgumentException("url 不能为空");
+        }
+        return target.contains("://") ? target : "https://" + target;
+    }
+
+    /** 锚点是否已就绪；未就绪但值得等渲染时给一段短宽限，避免为了等菜单再刷一次整页。 */
+    private boolean atAnchor(ChromeBrowser p, String target, String normalizedTarget) {
+        if (!anchor.isIdempotentOpen()) return false;
+        if (anchorReady(p, normalizedTarget)) return true;
+        String raw = currentUrlQuietly(p);
+        String currentHost = hostOf(raw);
+        String settled = session.getBrowser().settledUrl(normalizedTarget);
+        // 已在目标地址、已在该目标的落定页（可能还在渲染）、或同域且配置了菜单锚时才值得等；
+        // about:blank 与跨域冷启动直接回锚，不白等宽限
+        boolean worthWaiting = normalizeUrl(raw).equals(normalizedTarget)
+                || (settled != null && settled.equals(pathKey(raw)))
+                || (anchor.hasMenuSelector() && !currentHost.isEmpty() && currentHost.equals(hostOf(target)));
+        return worthWaiting && awaitAnchorReady(p, normalizedTarget, ANCHOR_GRACE_MS);
+    }
+
+    /**
+     * 就绪判定：文档加载完成，且——
+     * 配置了菜单锚且目标是渠道首页时以"菜单可见"为准（URL 不必等于首页，详情页同样能点菜单）；
+     * 否则要求 URL 命中目标，或命中上次打开该目标后落定的 host+path。
+     * 落定比对忽略 query：SPA 中转页常带 rt/时间戳这类每次进入都变化的缓存击穿参数，
+     * 带上就永远比对不上，导致每次调用都重新导航。目标本身的比对仍保留完整 query。
+     * 菜单锚只对首页这个锚点目标生效：打开任意详情页时仍必须 URL 命中，否则会误跳过导航。
+     */
+    private boolean anchorReady(ChromeBrowser p, String normalizedTarget) {
+        if (!isLoadCompleteQuietly(p)) return false;
+        if (anchor.hasMenuSelector() && isHomeTarget(normalizedTarget)) {
+            return menuVisibleQuietly(p);
+        }
+        String raw = currentUrlQuietly(p);
+        if (normalizeUrl(raw).equals(normalizedTarget)) return true;
+        String settled = session.getBrowser().settledUrl(normalizedTarget);
+        return settled != null && settled.equals(pathKey(raw));
+    }
+
+    private boolean isHomeTarget(String normalizedTarget) {
+        String home = session.getBrowser().getHomeUrl();
+        return home != null && !home.isBlank() && normalizeUrl(home).equals(normalizedTarget);
+    }
+
+    private boolean awaitAnchorReady(ChromeBrowser p, String normalizedTarget, long graceMs) {
+        long deadline = System.nanoTime() + Duration.ofMillis(graceMs).toNanos();
+        while (true) {
+            if (anchorReady(p, normalizedTarget)) return true;
+            if (System.nanoTime() >= deadline) return false;
+            sleep(POLL_INTERVAL_MS);
+        }
+    }
+
+    private boolean isLoadCompleteQuietly(ChromeBrowser p) {
+        try {
+            Object state = p.evaluateValue("document.readyState");
+            return state != null && "complete".equalsIgnoreCase(state.toString().trim());
+        } catch (RuntimeException e) {
+            log.debug("读取 readyState 失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private String currentUrlQuietly(ChromeBrowser p) {
+        try {
+            String url = p.currentUrl();
+            return url == null ? "" : url;
+        } catch (RuntimeException e) {
+            log.debug("读取当前地址失败: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    private boolean menuVisibleQuietly(ChromeBrowser p) {
+        String selector = anchor.getMenuSelector();
+        return !selector.isEmpty() && visibleNow(p, selector);
+    }
+
+    /** 单次可见性探测：不等待、不打告警日志，读取失败视为不可见。 */
+    private boolean visibleNow(ChromeBrowser p, String selector) {
+        try {
+            String objectId = p.evaluateObjectId("(" + FIND_VISIBLE_FN + ")(" + jsString(selector) + ")");
+            if (objectId == null) return false;
+            p.releaseObject(objectId);
+            return true;
+        } catch (RuntimeException e) {
+            log.debug("元素可见性探测失败: selector={}, error={}", selector, e.getMessage());
+            return false;
+        }
+    }
+
+    /** 分级回锚：站内链接点击 → 页面内 location.assign → Page.navigate 兜底。 */
+    private void navigateTo(ChromeBrowser p, String target, String normalizedTarget) {
+        String current = currentUrlQuietly(p);
+        boolean blankPage = current.isEmpty() || current.toLowerCase(Locale.ROOT).startsWith("about:");
+        if (!blankPage && anchor.isSoftNavigation()) {
+            if (tryClickLinkTo(p, normalizedTarget)) {
+                return;
+            }
+            try {
+                p.navigateInPage(target);
+                return;
+            } catch (RuntimeException e) {
+                log.debug("页面内导航失败，回退 Page.navigate: url={}, error={}", target, e.getMessage());
+            }
+        }
+        p.navigate(target);
+    }
+
+    /**
+     * L1：点击站内指向目标的链接。相比 Page.navigate 多带 user activation 与 Referer，
+     * SPA 站点这一步甚至不产生 document 请求。找不到可点链接或点击未导航时返回 false，由调用方降级。
+     */
+    private boolean tryClickLinkTo(ChromeBrowser p, String normalizedTarget) {
+        String host = hostOf(normalizedTarget);
+        if (host.isEmpty()) return false;
+        String before = currentUrlQuietly(p);
+        List<Map<String, Object>> candidates = linkCandidates(p, host);
+        if (candidates.isEmpty()) return false;
+        Map<String, Object> best = pickHomeLink(candidates, normalizedTarget);
+        if (best == null) return false;
+        String href = String.valueOf(best.get("href"));
+        String objectId = null;
+        try {
+            int index = (int) num(best.get("i"));
+            objectId = p.evaluateObjectId("(" + PICK_LINK_FN + ")(" + index + ", " + jsString(href) + ")");
+            if (objectId == null) {
+                log.debug("站内链接已失效（DOM 重渲染），降级到页面内导航: {}", href);
+                return false;
+            }
+            clickObjectId(p, objectId, 5);
+        } catch (RuntimeException e) {
+            log.debug("点击站内链接失败，降级到页面内导航: href={}, error={}", href, e.getMessage());
+            return false;
+        } finally {
+            if (objectId != null) {
+                try {
+                    p.releaseObject(objectId);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (anchorReady(p, normalizedTarget)) return true;
+        String after = currentUrlQuietly(p);
+        // 链接地址已复核等于目标：点击后地址变化且仍在目标同域即视为导航成功（可能被站点重定向）
+        boolean navigated = !after.isEmpty() && !after.equals(before) && host.equals(hostOf(after));
+        if (!navigated) {
+            log.debug("点击站内链接未发生导航，降级到页面内导航: {}", href);
+        }
+        return navigated;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> linkCandidates(ChromeBrowser p, String host) {
+        Object raw;
+        try {
+            raw = p.evaluateValue("(" + LINK_CANDIDATES_FN + ")(" + jsString(host) + ", " + LINK_CANDIDATE_CAP + ")");
+        } catch (RuntimeException e) {
+            log.debug("读取站内链接候选失败: {}", e.getMessage());
+            return List.of();
+        }
+        if (!(raw instanceof List<?> list)) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> map) {
+                out.add((Map<String, Object>) map);
+            }
+        }
+        return out;
+    }
+
+    /** 候选打分：文本含"首页/Home"优先，其次含图标（logo），同分取文档序靠前者。 */
+    private Map<String, Object> pickHomeLink(List<Map<String, Object>> candidates, String normalizedTarget) {
+        Map<String, Object> best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (Map<String, Object> candidate : candidates) {
+            Object href = candidate.get("href");
+            if (href == null || !normalizeUrl(href.toString()).equals(normalizedTarget)) continue;
+            String label = String.valueOf(candidate.get("label")).toLowerCase(Locale.ROOT);
+            int score = 0;
+            if (label.contains("首页") || label.contains("home")) score += 4;
+            if (Boolean.TRUE.equals(candidate.get("logo"))) score += 2;
+            if (score > bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 记录本次真实导航后的落定地址（只取 host+path，忽略 query），供后续 open 识别"已经在该目标上"。
+     *
+     * <p>必须等地址稳定后再记录：SPA 常在 load 之后几百毫秒才做客户端跳转
+     * （如 51job 根地址 → /Revision/navigate/?rt=时间戳）。load 刚完成就快照会记到跳转前的地址，
+     * 下次 open 拿跳转后的地址去比对永远不相等，于是每次调用都重新整页导航。</p>
+     */
+    private void rememberSettled(ChromeBrowser p, String normalizedTarget) {
+        String last = currentUrlQuietly(p);
+        int stable = 0;
+        long deadline = System.nanoTime() + Duration.ofMillis(SETTLE_MAX_WAIT_MS).toNanos();
+        while (System.nanoTime() < deadline) {
+            sleep(SETTLE_POLL_MS);
+            String now = currentUrlQuietly(p);
+            if (now.isEmpty()) continue;
+            if (now.equals(last)) {
+                stable++;
+                if (stable >= SETTLE_STABLE_READS) break;
+            } else {
+                stable = 0;
+                last = now;
+            }
+        }
+        if (last.isEmpty()) return;
+        session.getBrowser().rememberSettledUrl(normalizedTarget, pathKey(last));
+    }
+
+    /** 落定态比对键：归一化后去掉 query，只留 scheme://host[:port]/path。 */
+    private String pathKey(String url) {
+        String normalized = normalizeUrl(url);
+        int q = normalized.indexOf('?');
+        return q < 0 ? normalized : normalized.substring(0, q);
+    }
+
+    /**
+     * URL 归一化：scheme/host 小写、去默认端口、去 fragment、去路径尾斜杠、
+     * 丢弃配置的跟踪参数并把剩余 query 按字典序排序。业务参数一律保留，
+     * 因此 ?id=1 与 ?id=2 仍被视为不同页面。无法解析时退化为小写原串。
+     */
+    private String normalizeUrl(String url) {
+        if (url == null) return "";
+        String raw = url.trim();
+        if (raw.isEmpty()) return "";
+        try {
+            URI uri = new URI(encodeIllegal(raw));
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            if (host.isEmpty()) return raw.toLowerCase(Locale.ROOT);
+            int port = uri.getPort();
+            boolean defaultPort = port < 0
+                    || ("http".equals(scheme) && port == 80)
+                    || ("https".equals(scheme) && port == 443);
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            while (path.length() > 1 && path.endsWith("/")) {
+                path = path.substring(0, path.length() - 1);
+            }
+            if (path.isEmpty()) path = "/";
+            StringBuilder sb = new StringBuilder(scheme).append("://").append(host);
+            if (!defaultPort) sb.append(':').append(port);
+            sb.append(path);
+            String query = normalizeQuery(uri.getRawQuery());
+            if (!query.isEmpty()) sb.append('?').append(query);
+            return sb.toString();
+        } catch (URISyntaxException e) {
+            return raw.toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private String normalizeQuery(String rawQuery) {
+        if (rawQuery == null || rawQuery.isEmpty()) return "";
+        Set<String> ignored = anchor.getIgnoredQueryParams();
+        List<String> kept = new ArrayList<>();
+        for (String pair : rawQuery.split("&")) {
+            if (pair.isEmpty()) continue;
+            int eq = pair.indexOf('=');
+            String name = (eq < 0 ? pair : pair.substring(0, eq)).toLowerCase(Locale.ROOT);
+            if (ignored.contains(name)) continue;
+            kept.add(pair);
+        }
+        Collections.sort(kept);
+        return String.join("&", kept);
+    }
+
+    private static String hostOf(String url) {
+        if (url == null || url.isBlank()) return "";
+        try {
+            String host = new URI(encodeIllegal(url.trim())).getHost();
+            return host == null ? "" : host.toLowerCase(Locale.ROOT);
+        } catch (URISyntaxException e) {
+            return "";
+        }
+    }
+
+    /** 把空格与非 ASCII 字符按 UTF-8 百分号编码，避免含中文的 URL 直接解析失败导致归一化退化。 */
+    private static String encodeIllegal(String raw) {
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (byte b : raw.getBytes(StandardCharsets.UTF_8)) {
+            int c = b & 0xFF;
+            if (c <= 0x20 || c >= 0x7F) {
+                sb.append('%').append(String.format("%02X", c));
+            } else {
+                sb.append((char) c);
+            }
+        }
+        return sb.toString();
     }
 
     /** 等待当前文档加载完成（document.readyState == complete）；超时返回 false。 */
@@ -198,18 +593,18 @@ public class BrowserOperate {
         return monitor;
     }
 
-    /** 当前在途业务请求数。 */
+    /** 当前阻塞空闲判定的在途请求数：只算 XHR/Fetch，长连接与长轮询等长请求不计入。 */
     public int pendingRequestCount() {
         return requireNetworkMonitor().pendingCount();
     }
 
-    /** 等待在途请求清零并保持配置的静默窗口；超时返回 false。 */
+    /** 等待网络空闲：最后一个 XHR/Fetch 结束后连续保持配置的静默窗口、期间无新请求；超时返回 false。 */
     public boolean waitNetworkIdle(long timeoutSeconds) {
         requireTimeout(timeoutSeconds);
         return requireNetworkMonitor().awaitIdle(Duration.ofSeconds(timeoutSeconds).toMillis(), -1);
     }
 
-    /** 等待在途请求清零并连续保持 quietMillis 静默；超时返回 false。 */
+    /** 等待网络空闲：最后一个 XHR/Fetch 结束后连续保持 quietMillis 静默、期间无新请求；超时返回 false。 */
     public boolean waitNetworkIdle(long timeoutSeconds, long quietMillis) {
         requireTimeout(timeoutSeconds);
         if (quietMillis < 0) {
@@ -226,18 +621,36 @@ public class BrowserOperate {
 
     /** 执行 JS 脚本（与 WebDriver executeScript 语义一致：脚本体可访问 arguments 并 return）。 */
     public Object executeScript(String script, Object... args) {
+        ensureActive();
+        String wrapped = "(function(){\n" + requireScript(script) + "\n}).apply(null, " + serializeArgs(args) + ")";
+        return page().evaluateValue(wrapped);
+    }
+
+    /**
+     * 执行异步 JS 脚本：脚本体可以写 await 逻辑或直接 return 一个 Promise，
+     * 等 Promise 落定后再取值，超时使用页面加载超时。
+     * 同步 executeScript 遇到 Promise 只会得到空对象，需要 await 的场景一律用本方法。
+     */
+    public Object executeAsyncScript(String script, Object... args) {
+        ensureActive();
+        String wrapped = "(async function(){\n" + requireScript(script) + "\n}).apply(null, " + serializeArgs(args) + ")";
+        ChromeBrowser p = page();
+        return p.evaluateAwait(wrapped, p.getPageLoadTimeoutMs());
+    }
+
+    private static String requireScript(String script) {
         if (script == null || script.isBlank()) {
             throw new IllegalArgumentException("script 不能为空");
         }
-        ensureActive();
-        String argList;
+        return script;
+    }
+
+    private static String serializeArgs(Object... args) {
         try {
-            argList = MAPPER.writeValueAsString(args == null ? new Object[0] : args);
+            return MAPPER.writeValueAsString(args == null ? new Object[0] : args);
         } catch (Exception e) {
             throw new IllegalArgumentException("script 参数无法序列化", e);
         }
-        String wrapped = "(function(){\n" + script + "\n}).apply(null, " + argList + ")";
-        return page().evaluateValue(wrapped);
     }
 
     /** 等待元素出现且可见；超时返回 false。 */
@@ -251,6 +664,15 @@ public class BrowserOperate {
         }
         page().releaseObject(objectId);
         return true;
+    }
+
+    /**
+     * 元素当前是否可见：单次探测，不等待、不打告警日志。
+     * 适合放进 waitUntil 当轮询条件——waitElement 超时会告警，高频轮询会刷屏。
+     */
+    public boolean isVisible(String selector) {
+        requireSelector(selector);
+        return visibleNow(page(), selector);
     }
 
     /**
@@ -304,14 +726,19 @@ public class BrowserOperate {
     public void click(String selector, long timeoutSeconds) {
         ChromeBrowser p = page();
         withVisibleElement(selector, timeoutSeconds, objectId -> {
-            human.pauseBeforeAction();
-            scrollIntoViewHuman(p, objectId, timeoutSeconds);
-            double[] target = clickTarget(p, objectId);
-            humanMoveTo(p, target[0], target[1]);
-            human.pauseBeforeClick();
-            p.dispatchMouseClick(target[0], target[1], p.getPageLoadTimeoutMs(), human.clickHoldMs());
+            clickObjectId(p, objectId, timeoutSeconds);
             return null;
         });
+    }
+
+    /** 在已取到的可见元素上执行拟人点击：滚动入视口 → 曲线移动 → 随机落点 → 按住抬起。 */
+    private void clickObjectId(ChromeBrowser p, String objectId, long timeoutSeconds) {
+        human.pauseBeforeAction();
+        scrollIntoViewHuman(p, objectId, timeoutSeconds);
+        double[] target = clickTarget(p, objectId);
+        humanMoveTo(p, target[0], target[1]);
+        human.pauseBeforeClick();
+        p.dispatchMouseClick(target[0], target[1], p.getPageLoadTimeoutMs(), human.clickHoldMs());
     }
 
     public void input(String selector, String inputValue, long timeoutSeconds) {
@@ -635,6 +1062,39 @@ public class BrowserOperate {
         human.pauseBeforeAction();
         p.goBack();
         return p.currentUrl();
+    }
+
+    /** 当前所有标签页的 targetId（顺序即浏览器返回顺序，可用于 switchTab）。 */
+    public List<String> listTabs() {
+        return page().listTabs();
+    }
+
+    /** 当前正在操作的标签页 targetId。 */
+    public String currentTab() {
+        return page().getTargetId();
+    }
+
+    /**
+     * 切换到指定标签页（targetId 来自 listTabs），返回切换后的地址。
+     * 切换后所有页面操作与在途请求监测都作用于新标签页；会话结束时的上下文重置仍以当前标签页为主页。
+     */
+    public String switchTab(String targetId) {
+        if (targetId == null || targetId.isBlank()) {
+            throw new IllegalArgumentException("targetId 不能为空");
+        }
+        ChromeBrowser p = page();
+        human.pauseBeforeAction();
+        p.switchToTab(targetId);
+        return p.currentUrl();
+    }
+
+    /** 按序号切换标签页（0 起，序号对应 listTabs 的顺序）；越界抛 IllegalArgumentException。 */
+    public String switchTab(int index) {
+        List<String> tabs = listTabs();
+        if (index < 0 || index >= tabs.size()) {
+            throw new IllegalArgumentException("标签页序号越界: index=" + index + ", tabs=" + tabs.size());
+        }
+        return switchTab(tabs.get(index));
     }
 
     /** 当前页面 HTML 源码。 */

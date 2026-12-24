@@ -10,6 +10,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -101,10 +102,19 @@ public class ChannelService {
         if (url.isEmpty()) {
             throw ApiException.badRequest("渠道 URL 不能为空，用于生成浏览器 Profile 目录");
         }
+        if (url.length() > 255) {
+            throw ApiException.badRequest("渠道 URL 不能超过 255 个字符");
+        }
+        // 保留用户填写的完整首页地址：节点工具需要它打开页面，资源键只取 host，不改写原始 URL
+        String candidate = url.contains("://") ? url : "https://" + url;
+        String host;
         try {
-            input.setChannelUrl(com.rfkj.huntingserver.mcpclient.McpClient.normalizeChannel(url));
+            host = URI.create(candidate).getHost();
         } catch (IllegalArgumentException e) {
-            throw ApiException.badRequest(e.getMessage());
+            throw ApiException.badRequest("渠道 URL 格式非法：" + url);
+        }
+        if (host == null || host.isBlank()) {
+            throw ApiException.badRequest("渠道 URL 必须包含域名，例如 https://rd6.zhaopin.com");
         }
         if (input.getWeight() != null && input.getWeight() < 0) {
             throw ApiException.badRequest("渠道权重不能小于 0");

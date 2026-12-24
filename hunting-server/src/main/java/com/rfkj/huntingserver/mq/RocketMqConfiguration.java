@@ -1,5 +1,7 @@
 package com.rfkj.huntingserver.mq;
 
+import com.rfkj.huntingserver.repo.RocketMqInboxRepo;
+
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -20,6 +22,4 @@ public class RocketMqConfiguration {
     RocketMqGrpcClient rocketMqGrpcClient(RocketMqProperties properties, HuntingMessageHandler handler) {
         return new RocketMqGrpcClient(properties, handler, ClientServiceProvider.loadService());
     }
-    @Bean
-    HuntingMessageProducer huntingMessageProducer(RocketMqGrpcClient client) { return new HuntingMessageProducer(client); }
 }

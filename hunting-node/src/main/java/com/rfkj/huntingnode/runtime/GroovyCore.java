@@ -4,11 +4,13 @@ import groovy.lang.Binding;
 import groovy.lang.Closure;
 import groovy.lang.GroovyClassLoader;
 import groovy.lang.Script;
+import jakarta.annotation.PreDestroy;
 import org.codehaus.groovy.runtime.InvokerHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -20,8 +22,16 @@ import java.util.concurrent.ConcurrentHashMap;
  * GroovyCore：动态编译并执行 Groovy Tool 脚本。
  *
  * <p>脚本顶层运行后返回 Map：{@code [name, description, inputSchema, handler]}。
- * 编译结果缓存脚本 Class；每次调用重新创建脚本实例与 Binding，避免脚本实例成员跨会话串用。
- * 注入变量：browserManage、args、context、log。</p>
+ * <b>顶层只在编译时执行一次</b>，得到的 handler 闭包随工具定义一起缓存；调用时不再重跑顶层，
+ * 避免顶层副作用（建目录、发请求、改全局状态）每次调用都重复执行。</p>
+ *
+ * <p>每次调用仍会新建一个脚本实例作为闭包的 owner，并注入本次的 browserManage/args/context/log，
+ * 再把缓存的 handler {@code rehydrate} 到该实例上：闭包内按名字取变量时解析到本次调用的 Binding，
+ * 因此并发调用之间不会串用参数或会话上下文。注入变量：browserManage、args、context、log。</p>
+ *
+ * <p>类加载器生命周期与工具注册表一致：工具被替换/移除/清空时关闭对应的 GroovyClassLoader，
+ * 但会等该工具上正在执行的调用结束再关，避免热更新打断在途调用。编译失败时立即关闭加载器，
+ * 否则坏脚本每轮轮询都会泄漏一个加载器与一批 Groovy 类（metaspace 持续增长）。</p>
  */
 @Component
 public class GroovyCore {
@@ -38,11 +48,15 @@ public class GroovyCore {
     }
 
     /**
-     * 编译并注册脚本，返回工具名。同名工具会被新编译结果替换（热更新语义）。
+     * 编译并注册脚本，返回工具名。同名工具会被新编译结果替换（热更新语义），
+     * 被替换掉的旧版本在没有在途调用后关闭类加载器。
      */
     public synchronized String compileAndRegister(String source) {
         CompiledTool tool = compile(source);
-        tools.put(tool.name, tool);
+        CompiledTool previous = tools.put(tool.name, tool);
+        if (previous != null && previous != tool) {
+            retire(previous);
+        }
         return tool.name;
     }
 
@@ -55,50 +69,52 @@ public class GroovyCore {
         try {
             scriptClass = loader.parseClass(source, "HuntingTool_" + UUID.randomUUID() + ".groovy");
         } catch (Exception e) {
+            closeQuietly(loader);
             throw new IllegalArgumentException("Groovy 脚本编译失败: " + rootMessage(e), e);
         }
-        if (!Script.class.isAssignableFrom(scriptClass)) {
-            throw new IllegalArgumentException("Groovy 脚本必须为脚本类");
+        try {
+            if (!Script.class.isAssignableFrom(scriptClass)) {
+                throw new IllegalArgumentException("Groovy 脚本必须为脚本类");
+            }
+            // 顶层执行一次获取工具元数据与 handler（校验契约）
+            Binding probe = newBinding(Map.of(), new HashMap<>());
+            Map<String, Object> definition = runTopLevel(scriptClass, probe);
+            String name = str(definition.get("name"));
+            String description = str(definition.get("description"));
+            if (name == null) throw new IllegalArgumentException("脚本缺少 name");
+            Object schema = definition.get("inputSchema");
+            if (schema == null) throw new IllegalArgumentException("脚本缺少 inputSchema");
+            if (!(definition.get("handler") instanceof Closure<?> handler)) {
+                throw new IllegalArgumentException("脚本缺少 handler 闭包");
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> inputSchema = schema instanceof Map<?, ?> m
+                    ? Collections.unmodifiableMap(new LinkedHashMap<>((Map<String, Object>) m))
+                    : Map.of("type", "object");
+            return new CompiledTool(name, description, inputSchema, scriptClass, loader, source, handler);
+        } catch (RuntimeException e) {
+            closeQuietly(loader);
+            throw e;
         }
-
-        // 顶层执行一次获取工具元数据（校验契约）
-        Binding probe = newBinding(Map.of(), new HashMap<>());
-        Map<String, Object> definition = runTopLevel(scriptClass, probe);
-        String name = str(definition.get("name"));
-        String description = str(definition.get("description"));
-        if (name == null) throw new IllegalArgumentException("脚本缺少 name");
-        Object schema = definition.get("inputSchema");
-        if (schema == null) throw new IllegalArgumentException("脚本缺少 inputSchema");
-        if (!(definition.get("handler") instanceof Closure)) {
-            throw new IllegalArgumentException("脚本缺少 handler 闭包");
-        }
-        @SuppressWarnings("unchecked")
-        Map<String, Object> inputSchema = schema instanceof Map<?, ?> m
-                ? Collections.unmodifiableMap(new LinkedHashMap<>((Map<String, Object>) m))
-                : Map.of("type", "object");
-        return new CompiledTool(name, description, inputSchema, scriptClass, loader, source);
     }
 
     /**
-     * 调用已注册工具，每次创建独立脚本实例；args 为业务参数，context 为会话级上下文。
+     * 调用已注册工具：复用编译期缓存的 handler，但把它 rehydrate 到本次调用新建的脚本实例上，
+     * args 为业务参数，context 为会话级上下文。
      */
-    @SuppressWarnings("unchecked")
     public Object invoke(String toolName, Map<String, Object> args, Map<String, Object> context) {
-        CompiledTool tool = tools.get(toolName);
-        if (tool == null) throw new IllegalArgumentException("未注册的工具: " + toolName);
-        Map<String, Object> safeArgs = args == null ? Map.of() : args;
-        Map<String, Object> safeContext = context == null ? new HashMap<>() : context;
-
-        Binding binding = newBinding(safeArgs, safeContext);
-        Object result = InvokerHelper.createScript(tool.scriptClass, binding).run();
-        if (!(result instanceof Map<?, ?> definition)) {
-            throw new IllegalStateException("脚本顶层必须返回 Map: " + toolName);
+        CompiledTool tool = acquire(toolName);
+        try {
+            Map<String, Object> safeArgs = args == null ? Map.of() : args;
+            Map<String, Object> safeContext = context == null ? new HashMap<>() : context;
+            Binding binding = newBinding(safeArgs, safeContext);
+            Script owner = InvokerHelper.createScript(tool.scriptClass, binding);
+            Closure<?> handler = tool.handler.rehydrate(owner, owner, owner);
+            handler.setResolveStrategy(Closure.OWNER_FIRST);
+            return handler.call(safeArgs);
+        } finally {
+            release(tool);
         }
-        Object handler = ((Map<String, Object>) definition).get("handler");
-        if (!(handler instanceof Closure<?> closure)) {
-            throw new IllegalStateException("脚本缺少 handler 闭包: " + toolName);
-        }
-        return closure.call(safeArgs);
     }
 
     public CompiledTool requireTool(String toolName) {
@@ -115,12 +131,60 @@ public class GroovyCore {
         return Collections.unmodifiableMap(tools);
     }
 
-    public CompiledTool remove(String toolName) {
-        return tools.remove(toolName);
+    public synchronized CompiledTool remove(String toolName) {
+        CompiledTool tool = tools.remove(toolName);
+        if (tool != null) {
+            retire(tool);
+        }
+        return tool;
     }
 
-    public void clear() {
+    public synchronized void clear() {
+        for (CompiledTool tool : tools.values()) {
+            retire(tool);
+        }
         tools.clear();
+    }
+
+    @PreDestroy
+    public synchronized void shutdown() {
+        clear();
+    }
+
+    /** 取出工具并登记一次在途调用，登记与退役互斥，避免关闭正在使用的类加载器。 */
+    private CompiledTool acquire(String toolName) {
+        synchronized (this) {
+            CompiledTool tool = tools.get(toolName);
+            if (tool == null) throw new IllegalArgumentException("未注册的工具: " + toolName);
+            tool.active++;
+            return tool;
+        }
+    }
+
+    private void release(CompiledTool tool) {
+        synchronized (this) {
+            tool.active--;
+            if (tool.active <= 0 && tool.retired) {
+                closeQuietly(tool.classLoader);
+            }
+        }
+    }
+
+    /** 标记退役；没有在途调用时立即关闭类加载器，否则等最后一次调用结束再关。调用方需持锁。 */
+    private void retire(CompiledTool tool) {
+        tool.retired = true;
+        if (tool.active <= 0) {
+            closeQuietly(tool.classLoader);
+        }
+    }
+
+    private static void closeQuietly(GroovyClassLoader loader) {
+        try {
+            loader.clearCache();
+            loader.close();
+        } catch (IOException | RuntimeException e) {
+            log.warn("关闭 Groovy 类加载器失败: {}", rootMessage(e));
+        }
     }
 
     private Binding newBinding(Map<String, Object> args, Map<String, Object> context) {
@@ -142,7 +206,7 @@ public class GroovyCore {
             throw new IllegalArgumentException("Groovy 脚本顶层执行失败: " + rootMessage(e), e);
         }
         if (!(result instanceof Map<?, ?> map)) {
-            throw new IllegalArgumentException("Groovy 脚本顶层必须返回 Map: [name, description, inputSchema, handler]");
+            throw new IllegalArgumentException("脚本顶层必须返回 Map: [name, description, inputSchema, handler]");
         }
         return (Map<String, Object>) map;
     }
@@ -159,7 +223,7 @@ public class GroovyCore {
         return cur.getMessage() != null ? cur.getMessage() : cur.getClass().getSimpleName();
     }
 
-    /** 已编译工具定义。 */
+    /** 已编译工具定义：元数据与 handler 闭包在编译期确定，调用期只读。 */
     public static final class CompiledTool {
         public final String name;
         public final String description;
@@ -167,15 +231,22 @@ public class GroovyCore {
         public final Class<?> scriptClass;
         public final GroovyClassLoader classLoader;
         public final String source;
+        /** 编译期顶层返回的 handler；每次调用 rehydrate 出副本，不直接调用它。 */
+        final Closure<?> handler;
+        /** 在途调用数与退役标记，只在 GroovyCore 的锁内读写。 */
+        int active;
+        boolean retired;
 
         CompiledTool(String name, String description, Map<String, Object> inputSchema,
-                     Class<?> scriptClass, GroovyClassLoader classLoader, String source) {
+                     Class<?> scriptClass, GroovyClassLoader classLoader, String source,
+                     Closure<?> handler) {
             this.name = name;
             this.description = description;
             this.inputSchema = inputSchema;
             this.scriptClass = scriptClass;
             this.classLoader = classLoader;
             this.source = source;
+            this.handler = handler;
         }
     }
 }

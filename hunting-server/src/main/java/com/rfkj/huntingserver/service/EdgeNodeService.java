@@ -25,10 +25,6 @@ public class EdgeNodeService {
         this.accountRepo = accountRepo;
     }
 
-    public EdgeNode findByAccountAndChannel(String account,String channel){
-        return edgeNodeRepo.findByAccountAndChannel(account,channel);
-    }
-
     @Transactional(readOnly = true)
     public PageResult<EdgeNode> page(Map<String, String> params) {
         String nodeName = PageSupport.text(params, "nodeName");

@@ -1,5 +1,6 @@
 package com.rfkj.huntingserver.service;
 
+import com.rfkj.huntingcommon.utils.CommonStringUtils;
 import com.rfkj.huntingserver.dto.GroovyScriptForm;
 import com.rfkj.huntingserver.dto.GroovyScriptListItem;
 import com.rfkj.huntingserver.dto.PageResult;
@@ -14,11 +15,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -33,10 +30,14 @@ public class GroovyScriptService {
 
     private final GroovyScriptRepo scripts;
     private final ApplicationEventPublisher events;
+    private final GroovyScriptValidator validator;
 
-    public GroovyScriptService(GroovyScriptRepo scripts, ApplicationEventPublisher events) {
+    public GroovyScriptService(GroovyScriptRepo scripts,
+                               ApplicationEventPublisher events,
+                               GroovyScriptValidator validator) {
         this.scripts = scripts;
         this.events = events;
+        this.validator = validator;
     }
 
     @Transactional(readOnly = true)
@@ -78,6 +79,7 @@ public class GroovyScriptService {
         if (content == null || content.isBlank()) {
             throw ApiException.badRequest("Groovy 脚本正文不能为空");
         }
+        validator.validate(content);
         String version = form.version() == null || form.version().isBlank()
                 ? "1.0" : form.version().trim();
         if (version.length() > 64) {
@@ -89,7 +91,7 @@ public class GroovyScriptService {
         script.setVersion(version);
         script.setActivated(normalizeActivated(form.activated(), "Y"));
         script.setScriptContent(content);
-        script.setMd5(md5(content));
+        script.setMd5(CommonStringUtils.md5(content));
         GroovyScript saved = scripts.saveAndFlush(script);
         publish(GroovyScriptChangedEvent.UPSERT, saved);
         return GroovyScriptForm.of(saved);
@@ -125,8 +127,9 @@ public class GroovyScriptService {
             if (form.scriptContent().isBlank()) {
                 throw ApiException.badRequest("Groovy 脚本正文不能为空");
             }
+            validator.validate(form.scriptContent());
             script.setScriptContent(form.scriptContent());
-            script.setMd5(md5(form.scriptContent()));
+            script.setMd5(CommonStringUtils.md5(form.scriptContent()));
         }
         GroovyScript saved = scripts.saveAndFlush(script);
         publish(GroovyScriptChangedEvent.UPSERT, saved);
@@ -192,13 +195,4 @@ public class GroovyScriptService {
         return normalized;
     }
 
-    private static String md5(String content) {
-        try {
-            byte[] digest = MessageDigest.getInstance("MD5")
-                    .digest(content.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("MD5 算法不可用", e);
-        }
-    }
 }

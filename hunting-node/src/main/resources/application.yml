@@ -26,11 +26,32 @@ app:
     idle-evict-initial-delay-ms: 60000
     # 枚举系统安装的 Chrome / Edge，使用第一个找到的浏览器，通过原生 CDP（非 Selenium）驱动
     page-load-timeout-ms: 30000
-    # 基于 CDP Network 域的在途请求监测（requestWillBeSent/loadingFinished/loadingFailed）
+    # 点击后探测“是否触发整页导航”的窗口（毫秒）：窗口内主框架开始加载才等待 load 完成。
+    # SPA 路由跳转常晚于 150ms 才发起，漏判会导致后续操作打在旧页面上，这类站点可调到 300~500。
+    click-nav-probe-ms: ${BROWSER_CLICK_NAV_PROBE_MS:150}
+    # 页面锚点：把页面状态当作浏览器实例的长期资产，避免每次任务都重复整页刷新同一地址
+    anchor:
+      # open 先校验锚点，命中即零导航返回；false 恢复“每次无条件整页导航”的旧行为
+      idempotent-open: ${BROWSER_ANCHOR_IDEMPOTENT_OPEN:true}
+      # 允许软回锚：点站内指向目标的链接 → 页面内 location.assign → Page.navigate 兜底。
+      # false 时直接走 Page.navigate（无 Referer、Sec-Fetch-Site: none，自动化特征更明显）
+      soft-navigation: ${BROWSER_ANCHOR_SOFT_NAVIGATION:true}
+      # 菜单锚元素 selector：配置后“菜单可见”即算锚点就绪，URL 不必等于首页，
+      # 上个任务停在详情页时下个任务可零导航直接点菜单；留空则退化为 URL + readyState 判定。
+      # 只对渠道首页这个锚点目标生效，打开其它地址仍要求 URL 命中。
+      menu-selector: ${BROWSER_ANCHOR_MENU_SELECTOR:}
+      # URL 归一化比较时丢弃的跟踪参数（逗号分隔，大小写不敏感）；业务参数一律保留
+      ignored-query-params: ${BROWSER_ANCHOR_IGNORED_QUERY_PARAMS:_t,spm,timestamp,ts,_}
+      # 会话收尾是否整页回渠道首页（旧行为）；默认 false，只关多余标签并激活当前标签
+      reset-on-close: ${BROWSER_ANCHOR_RESET_ON_CLOSE:false}
+    # 基于 CDP Network 域的在途请求监测：只统计 XHR/Fetch，WebSocket/SSE/图片埋点等不计入
     network:
       enabled: ${BROWSER_NETWORK_MONITOR_ENABLED:true}
-      # 在途请求集合清空后需连续静默的时长（毫秒），避免接口分批发出时瞬间归零误放行
+      # 最后一个请求结束后需连续静默的时长（毫秒），期间不再发起新请求才算空闲
       quiet-window-ms: ${BROWSER_NETWORK_QUIET_WINDOW_MS:1000}
+      # 在途超过该时长的 XHR/Fetch 视为长请求（如长轮询），不阻塞空闲判定、结束也不重置静默计时；0 关闭该判定。
+      # 代价：耗时超过该值的正常业务接口同样会被忽略，这类页面要配合 waitElement 等具体元素就绪。
+      long-request-ms: ${BROWSER_NETWORK_LONG_REQUEST_MS:10000}
       # 长时间未收到完成事件（如事件丢失）的请求残留超时清理（毫秒）
       stale-request-ttl-ms: ${BROWSER_NETWORK_STALE_TTL_MS:120000}
       # 忽略的 URL 关键字（逗号分隔，小写包含匹配）：埋点/心跳/轮询/推送等

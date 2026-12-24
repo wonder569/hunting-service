@@ -34,8 +34,9 @@ public class BrowserSession {
         return browser.getNetworkMonitor();
     }
 
+    /** 会话已释放，或底层浏览器已不可用（CDP 断开 / 进程退出）：withSession 据此快速失败。 */
     public boolean isClosed() {
-        return closed;
+        return closed || browser.isClosed();
     }
 
     public void touch() {

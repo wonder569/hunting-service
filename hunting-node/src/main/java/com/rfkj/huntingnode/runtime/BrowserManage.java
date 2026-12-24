@@ -40,7 +40,7 @@ public class BrowserManage {
             throw new IllegalArgumentException("action 不能为空");
         }
         return browserCore.withSession(handleKey, session -> {
-            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior());
+            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior(), browserCore.anchorPolicy());
             try {
                 return action.call(operate);
             } finally {
@@ -50,7 +50,8 @@ public class BrowserManage {
     }
 
     /**
-     * 一次性作用域：创建会话 → 在锁内执行闭包 → finally 释放逻辑会话（重置上下文，浏览器保留复用）。
+     * 一次性作用域：创建会话 → 在锁内执行闭包 → finally 释放逻辑会话
+     * （默认只轻量清理，浏览器与当前页面状态保留复用）。
      */
     public <T> T with(String accountNumber, String channelUrl, Closure<T> action) {
         String handleKey = start(accountNumber, channelUrl);
@@ -68,7 +69,14 @@ public class BrowserManage {
         if (handleKey == null || handleKey.isBlank()) {
             throw new IllegalArgumentException("handleKey 不能为空");
         }
-        return browserCore.withSession(handleKey, session -> new BrowserOperate(session, browserCore.humanBehavior()).open(url));
+        return browserCore.withSession(handleKey, session -> {
+            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior(), browserCore.anchorPolicy());
+            try {
+                return operate.open(url);
+            } finally {
+                operate.invalidate();
+            }
+        });
     }
 
     /**

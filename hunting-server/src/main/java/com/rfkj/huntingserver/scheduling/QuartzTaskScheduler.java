@@ -1,5 +1,8 @@
 package com.rfkj.huntingserver.scheduling;
 
+import com.rfkj.huntingserver.entity.ScheduledTask;
+import com.rfkj.huntingserver.repo.ScheduledTaskRepo;
+
 import org.quartz.CronScheduleBuilder;
 import org.quartz.CronTrigger;
 import org.quartz.JobBuilder;

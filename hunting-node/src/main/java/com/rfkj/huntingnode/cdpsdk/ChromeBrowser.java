@@ -37,6 +37,9 @@ public class ChromeBrowser implements AutoCloseable {
     private static final long CDP_CONNECT_TIMEOUT_MS = 15_000;
     private static final Duration COMMAND_TIMEOUT = Duration.ofSeconds(30);
 
+    /** 页面内导航后探测"主框架是否真的开始加载"的窗口：未启动说明被 beforeunload/CSP 拦下，尽快失败。 */
+    private static final long NAV_START_PROBE_MS = 2_000;
+
     /** 页面加载前注入：保证 navigator.webdriver 不会暴露自动化特征（正常浏览器为 false） */
     private static final String STEALTH_JS = """
             (function () {
@@ -50,11 +53,22 @@ public class ChromeBrowser implements AutoCloseable {
 
     private final Process process;
     private final CdpConnection connection;
-    private final String targetId;
-    private final String sessionId;
     private final long pageLoadTimeoutMs;
 
+    /** 当前附加的页面 Target 与 flatten sessionId：切标签页时整体替换。 */
+    private volatile String targetId;
+    private volatile String sessionId;
+    /** 主框架 id：只有主框架开始加载才算一次导航，iframe 加载不应触发导航等待。 */
+    private volatile String mainFrameId = "";
+    /** 点击后探测“是否发生导航”的窗口；SPA 路由跳转可能晚于默认 150ms 才发起。 */
+    private volatile long clickNavProbeMs = 150;
+    /** Network 域是否已启用：切标签页后需要在新会话上重新启用，否则在途请求监测会失效。 */
+    private volatile boolean networkEnabled;
+
     private volatile boolean closed;
+
+    /** 主框架 id 跟踪订阅：close() 时取消，避免连接复用场景下留下监听器。 */
+    private final Runnable mainFrameTracker;
 
     private ChromeBrowser(Process process, CdpConnection connection, String targetId,
                           String sessionId, long pageLoadTimeoutMs) {
@@ -63,6 +77,17 @@ public class ChromeBrowser implements AutoCloseable {
         this.targetId = targetId;
         this.sessionId = sessionId;
         this.pageLoadTimeoutMs = pageLoadTimeoutMs;
+        // 跨进程导航后主框架 id 可能变化：用 frameNavigated（无 parentId 即主框架）持续校正，
+        // 否则 LoadWaiter 会拿旧 id 过滤掉真正的导航，点击后不再等待加载。
+        this.mainFrameTracker = connection.addListener(node -> {
+            // 必须显式取字段：构造参数 sessionId 会遮蔽字段，直接写 sessionId 会把初始会话固化进闭包
+            if (!ChromeBrowser.this.sessionId.equals(node.path("sessionId").asText())) return;
+            if (!"Page.frameNavigated".equals(node.path("method").asText())) return;
+            JsonNode frame = node.path("params").path("frame");
+            if (!frame.path("parentId").asText("").isEmpty()) return;
+            String id = frame.path("id").asText("");
+            if (!id.isEmpty()) mainFrameId = id;
+        });
     }
 
     public static ChromeBrowser launch(String chromeBinary, Path profileDir, long pageLoadTimeoutMs) {
@@ -120,10 +145,11 @@ public class ChromeBrowser implements AutoCloseable {
             throw new IllegalStateException("启动 Chrome 失败: " + chromeBinary, e);
         }
 
+        CdpConnection connection = null;
         try {
             int port = awaitDevToolsPort(process, portFile);
             String wsPath = awaitDevToolsWsPath(portFile);
-            CdpConnection connection = CdpConnection.connect(
+            connection = CdpConnection.connect(
                     URI.create("ws://127.0.0.1:" + port + wsPath),
                     Duration.ofMillis(CDP_CONNECT_TIMEOUT_MS));
 
@@ -140,6 +166,7 @@ public class ChromeBrowser implements AutoCloseable {
             ChromeBrowser browser = new ChromeBrowser(process, connection, pageTargetId, sid, pageLoadTimeoutMs);
             // 启用 Page 域用于等待 loadEventFired / frameStartedLoading
             browser.sendPage("Page.enable", MAPPER.createObjectNode());
+            browser.mainFrameId = resolveMainFrameId(browser);
             try {
                 ObjectNode script = MAPPER.createObjectNode();
                 script.put("source", STEALTH_JS);
@@ -150,11 +177,60 @@ public class ChromeBrowser implements AutoCloseable {
             browser.activateMain();
             return browser;
         } catch (RuntimeException e) {
+            // 先关连接再杀进程：否则 WebSocket 与 HttpClient 线程会随失败的启动一起泄漏。
+            closeQuietly(connection);
+            terminateProcess(process);
+            throw e;
+        }
+    }
+
+    /** 取主框架 id；失败时留空，LoadWaiter 退化为接受任意 frame 开始加载的旧行为。 */
+    private static String resolveMainFrameId(ChromeBrowser browser) {
+        try {
+            JsonNode tree = browser.sendPage("Page.getFrameTree", MAPPER.createObjectNode());
+            return tree.path("frameTree").path("frame").path("id").asText("");
+        } catch (Exception e) {
+            log.debug("获取主框架 id 失败: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    private static void closeQuietly(CdpConnection connection) {
+        if (connection == null) return;
+        try {
+            connection.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 结束浏览器进程树：Chrome 会派生 renderer / gpu 等子进程，必须在杀父进程之前收集
+     * descendants，否则子进程被重新挂到别的父进程下就再也枚举不到，会留下孤儿进程。
+     */
+    private static void terminateProcess(Process process) {
+        if (process == null) return;
+        List<ProcessHandle> children;
+        try {
+            children = process.descendants().toList();
+        } catch (Exception e) {
+            children = List.of();
+        }
+        try {
+            process.destroyForcibly();
+        } catch (Exception ignored) {
+        }
+        for (ProcessHandle child : children) {
             try {
-                process.destroyForcibly();
+                child.destroyForcibly();
             } catch (Exception ignored) {
             }
-            throw e;
+        }
+        try {
+            // 等进程真正退出，避免 Profile 目录仍被占用导致下次启动失败
+            process.waitFor(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
         }
     }
 
@@ -197,10 +273,16 @@ public class ChromeBrowser implements AutoCloseable {
         return "/devtools/browser";
     }
 
+    /**
+     * 选择初始页面 Target：优先复用启动时打开的 about:blank 空白页；
+     * 找不到就显式新建，避免附加到 Profile 会话恢复出来的历史标签页上。
+     */
     private static String findOrCreatePageTarget(CdpConnection connection) {
         JsonNode targets = connection.send("Target.getTargets", null, null, COMMAND_TIMEOUT).path("targetInfos");
         for (JsonNode target : targets) {
-            if ("page".equals(target.path("type").asText())) {
+            if (!"page".equals(target.path("type").asText())) continue;
+            String url = target.path("url").asText("");
+            if ("about:blank".equals(url)) {
                 return target.path("targetId").asText();
             }
         }
@@ -237,24 +319,46 @@ public class ChromeBrowser implements AutoCloseable {
         return pageLoadTimeoutMs;
     }
 
+    /** 点击后探测导航的窗口毫秒数；SPA 站点可调大（如 300~500）以免漏判跳转。 */
+    public long getClickNavProbeMs() {
+        return clickNavProbeMs;
+    }
+
+    public void setClickNavProbeMs(long clickNavProbeMs) {
+        this.clickNavProbeMs = Math.max(0, clickNavProbeMs);
+    }
+
     /** 启用 Network 域（在途请求监测需要）。 */
     public void enableNetwork() {
         sendPage("Network.enable", MAPPER.createObjectNode());
+        networkEnabled = true;
+    }
+
+    /**
+     * 浏览器是否已不可用：自身已关闭、CDP 连接断开（含 onError/onClose）或进程已退出，
+     * 任一成立即为真。上层据此丢弃实例，而不是继续往死连接上发命令。
+     */
+    public boolean isClosed() {
+        return closed || connection.isClosed() || !process.isAlive();
     }
 
     private void ensureOpen() {
-        if (closed) throw new IllegalStateException("browser closed");
+        if (isClosed()) throw new IllegalStateException("browser closed");
     }
 
     // ---------------------------------------------------------------- evaluate
 
     private JsonNode evaluateNode(String expression, boolean returnByValue) {
+        return evaluateNode(expression, returnByValue, false, COMMAND_TIMEOUT);
+    }
+
+    private JsonNode evaluateNode(String expression, boolean returnByValue, boolean awaitPromise, Duration timeout) {
         ObjectNode params = MAPPER.createObjectNode();
         params.put("expression", expression);
         params.put("returnByValue", returnByValue);
-        params.put("awaitPromise", false);
+        params.put("awaitPromise", awaitPromise);
         // 只调用 Runtime.evaluate，不调用 Runtime.enable，减少可被页面探测的 CDP 开关
-        JsonNode result = sendPage("Runtime.evaluate", params);
+        JsonNode result = sendPage("Runtime.evaluate", params, timeout);
         checkException(result);
         return result.path("result");
     }
@@ -281,7 +385,22 @@ public class ChromeBrowser implements AutoCloseable {
 
     /** 执行表达式并返回 JSON 可序列化的值（returnByValue）。 */
     public Object evaluateValue(String expression) {
-        return toJava(evaluateNode(expression, true));
+        JsonNode result = evaluateNode(expression, true);
+        // awaitPromise=false 时 Promise 会被序列化成 {}，静默返回空值比报错更难排查
+        if ("Promise".equals(result.path("className").asText(""))) {
+            throw new CdpException("表达式返回 Promise，同步取值只会得到空对象；请改用 evaluateAwait / executeAsyncScript");
+        }
+        return toJava(result);
+    }
+
+    /** 执行表达式并等待 Promise 落定后取值（awaitPromise=true），超时用页面加载超时。 */
+    public Object evaluateAwait(String expression) {
+        return evaluateAwait(expression, pageLoadTimeoutMs);
+    }
+
+    /** 执行表达式并等待 Promise 落定后取值；Promise reject 会作为 JS 异常抛出。 */
+    public Object evaluateAwait(String expression, long timeoutMs) {
+        return toJava(evaluateNode(expression, true, true, Duration.ofMillis(timeoutMs)));
     }
 
     public String evaluateString(String expression) {
@@ -369,6 +488,55 @@ public class ChromeBrowser implements AutoCloseable {
         }
     }
 
+    /**
+     * 页面内导航（location.assign）：以当前页为 Referer 来源，Sec-Fetch-Site 是
+     * same-origin / same-site / cross-site，而不是 Page.navigate 的 none，更接近真人点链接。
+     * 仅 hash 变化属同文档导航，不触发 load 事件，赋值后即返回。
+     *
+     * <p>注意：Runtime.evaluate 没有 user activation，因此不会带 Sec-Fetch-User: ?1；
+     * 需要该特征时应改用真实点击站内链接。</p>
+     */
+    public void navigateInPage(String url) {
+        navigateInPage(url, pageLoadTimeoutMs);
+    }
+
+    public void navigateInPage(String url, long timeoutMs) {
+        ensureOpen();
+        String before = currentUrl();
+        String literal = jsQuote(url);
+        if (!before.isEmpty() && withoutFragment(before).equals(withoutFragment(url))) {
+            evaluateValue("location.assign(" + literal + ")");
+            return;
+        }
+        LoadWaiter waiter = new LoadWaiter();
+        try {
+            try {
+                evaluateValue("location.assign(" + literal + ")");
+            } catch (RuntimeException e) {
+                // 导航提交后旧执行上下文被销毁，取返回值失败属正常现象，继续等加载
+                log.debug("页面内导航已触发，读取返回值失败: {}", e.getMessage());
+            }
+            // 主框架迟迟不开始加载说明导航被拦下（beforeunload 取消 / CSP navigate-to），
+            // 尽快失败让调用方回退 Page.navigate，而不是白等一个完整加载超时。
+            long probeDeadline = System.currentTimeMillis() + NAV_START_PROBE_MS;
+            while (!waiter.started.get() && System.currentTimeMillis() < probeDeadline) {
+                sleep(50);
+            }
+            if (!waiter.started.get()) {
+                throw new CdpException("页面内导航未触发: " + url);
+            }
+            waiter.awaitLoad(timeoutMs, true, "页面内导航超时: " + url);
+        } finally {
+            waiter.close();
+        }
+    }
+
+    private static String withoutFragment(String url) {
+        if (url == null) return "";
+        int idx = url.indexOf('#');
+        return idx < 0 ? url : url.substring(0, idx);
+    }
+
     public void reload() {
         reload(pageLoadTimeoutMs);
     }
@@ -434,9 +602,17 @@ public class ChromeBrowser implements AutoCloseable {
 
     /**
      * 点击指定坐标：按下与抬起之间保持 pressDurationMs（拟人按压时长），
-     * 随后短探测是否触发整页导航并等待加载完成。
+     * 随后在实例配置的探测窗口内判断是否触发整页导航并等待加载完成。
      */
     public void dispatchMouseClick(double x, double y, long navTimeoutMs, long pressDurationMs) {
+        dispatchMouseClick(x, y, navTimeoutMs, pressDurationMs, clickNavProbeMs);
+    }
+
+    /**
+     * 点击指定坐标，并显式指定导航探测窗口 navProbeMs：
+     * SPA 路由跳转往往晚于默认 150ms 才发起，窗口太短会漏判导航、提前返回。
+     */
+    public void dispatchMouseClick(double x, double y, long navTimeoutMs, long pressDurationMs, long navProbeMs) {
         ensureOpen();
         LoadWaiter waiter = new LoadWaiter();
         try {
@@ -447,7 +623,7 @@ public class ChromeBrowser implements AutoCloseable {
             }
             dispatchMouse("mouseReleased", x, y, false);
             // 点击可能触发整页跳转：短探测是否进入导航，进入后等 load 完成
-            long probeDeadline = System.currentTimeMillis() + 150;
+            long probeDeadline = System.currentTimeMillis() + Math.max(0, navProbeMs);
             while (!waiter.started.get() && System.currentTimeMillis() < probeDeadline) {
                 sleep(10);
             }
@@ -612,6 +788,74 @@ public class ChromeBrowser implements AutoCloseable {
         }
     }
 
+    /** 当前所有 page 标签页的 targetId（顺序即 Chrome 返回顺序）。 */
+    public List<String> listTabs() {
+        return getWindowHandles();
+    }
+
+    /**
+     * 切换到指定标签页：附加新 Target 并接管后续所有页面命令。
+     * 新会话上重新启用 Page 域、按需启用 Network 域、重注入初始化脚本并刷新主框架 id，
+     * 成功后分离旧会话；中途失败则回滚到旧会话，不留半切换状态。
+     *
+     * @return 新的 flatten sessionId
+     */
+    public String switchToTab(String newTargetId) {
+        ensureOpen();
+        if (newTargetId == null || newTargetId.isBlank()) {
+            throw new IllegalArgumentException("targetId 不能为空");
+        }
+        if (newTargetId.equals(targetId)) return sessionId;
+
+        ObjectNode attach = MAPPER.createObjectNode();
+        attach.put("targetId", newTargetId);
+        attach.put("flatten", true);
+        String newSid = connection.send("Target.attachToTarget", attach, null, COMMAND_TIMEOUT)
+                .path("sessionId").asText();
+        if (newSid == null || newSid.isBlank()) {
+            throw new CdpException("附加页面 Target 失败: " + newTargetId);
+        }
+
+        String oldTargetId = targetId;
+        String oldSid = sessionId;
+        String oldMainFrameId = mainFrameId;
+        targetId = newTargetId;
+        sessionId = newSid;
+        try {
+            sendPage("Page.enable", MAPPER.createObjectNode());
+            if (networkEnabled) {
+                sendPage("Network.enable", MAPPER.createObjectNode());
+            }
+            mainFrameId = resolveMainFrameId(this);
+            try {
+                ObjectNode script = MAPPER.createObjectNode();
+                script.put("source", STEALTH_JS);
+                sendPage("Page.addScriptToEvaluateOnNewDocument", script);
+            } catch (Exception e) {
+                log.debug("注入初始化脚本失败: {}", e.getMessage());
+            }
+            activateMain();
+        } catch (RuntimeException e) {
+            targetId = oldTargetId;
+            sessionId = oldSid;
+            mainFrameId = oldMainFrameId;
+            detachQuietly(newSid);
+            throw e;
+        }
+        detachQuietly(oldSid);
+        return newSid;
+    }
+
+    private void detachQuietly(String sid) {
+        if (sid == null || sid.isBlank()) return;
+        try {
+            ObjectNode params = MAPPER.createObjectNode();
+            params.put("sessionId", sid);
+            connection.send("Target.detachFromTarget", params, null, COMMAND_TIMEOUT);
+        } catch (Exception ignored) {
+        }
+    }
+
     private String safeCurrentUrl() {
         try {
             return currentUrl();
@@ -627,23 +871,17 @@ public class ChromeBrowser implements AutoCloseable {
         if (closed) return;
         closed = true;
         try {
+            mainFrameTracker.run();
+        } catch (Exception ignored) {
+        }
+        try {
             connection.send("Browser.close", null, null, Duration.ofSeconds(2));
         } catch (Exception ignored) {
         }
-        try {
-            connection.close();
-        } catch (Exception ignored) {
-        }
-        try {
-            if (!process.waitFor(3, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            process.destroyForcibly();
-        } catch (Exception e) {
-            process.destroyForcibly();
-        }
+        closeQuietly(connection);
+        // 统一走进程树清理：Browser.close 已让进程退出时 descendants 为空、destroyForcibly 是空操作；
+        // 没退出则连子进程一起强杀，并等待真正退出，避免孤儿 renderer 与 Profile 目录被占用。
+        terminateProcess(process);
     }
 
     private static void sleep(long ms) {
@@ -669,8 +907,15 @@ public class ChromeBrowser implements AutoCloseable {
                 if (!sessionId.equals(node.path("sessionId").asText())) return;
                 String method = node.path("method").asText();
                 if ("Page.frameStartedLoading".equals(method)) {
-                    started.set(true);
+                    // iframe 加载同样会发这个事件；只有主框架开始加载才算一次导航，
+                    // 否则广告/埋点 iframe 会让点击误判为跳转并白等一个加载超时。
+                    String frameId = node.path("params").path("frameId").asText("");
+                    String main = mainFrameId;
+                    if (main.isEmpty() || main.equals(frameId)) {
+                        started.set(true);
+                    }
                 } else if ("Page.loadEventFired".equals(method)) {
+                    // loadEventFired 本身就是主框架事件，无需再过滤
                     loaded.complete(null);
                 }
             });

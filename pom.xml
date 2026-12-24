@@ -34,6 +34,7 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
+    <!-- 只放所有模块都需要的依赖；web 容器由 node/server 各自声明，common 是纯工具库 -->
     <dependencies>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
@@ -42,10 +43,6 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

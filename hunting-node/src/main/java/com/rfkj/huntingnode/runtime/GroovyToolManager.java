@@ -3,6 +3,8 @@ package com.rfkj.huntingnode.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.server.McpStatelessSyncServer;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.mcp.McpToolUtils;
@@ -40,6 +42,8 @@ public class GroovyToolManager {
     private final GroovyCore groovyCore;
     private final McpStatelessSyncServer mcpServer;
     private final ObjectMapper mapper = new ObjectMapper();
+    /** 轮询共用一个 HttpClient，避免每 30 秒新建连接池与选择器线程；配置注入完成后再构建。 */
+    private HttpClient httpClient;
 
     /** scriptId -> 当前注册的工具名 */
     private final Map<String, String> scriptTools = new ConcurrentHashMap<>();
@@ -67,6 +71,21 @@ public class GroovyToolManager {
     public GroovyToolManager(GroovyCore groovyCore, McpStatelessSyncServer mcpServer) {
         this.groovyCore = groovyCore;
         this.mcpServer = mcpServer;
+    }
+
+    @PostConstruct
+    void initHttpClient() {
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(Math.max(100, connectTimeoutMs)))
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+    }
+
+    @PreDestroy
+    void closeHttpClient() {
+        if (httpClient != null) {
+            httpClient.close();
+        }
     }
 
     /** 启动完成后从 hunting-server 拉取全部启用脚本。 */
@@ -100,10 +119,6 @@ public class GroovyToolManager {
     }
 
     private int pull() throws Exception {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(Math.max(100, connectTimeoutMs)))
-                .version(HttpClient.Version.HTTP_1_1)
-                .build();
         HttpRequest request = HttpRequest.newBuilder(URI.create(pullUrl))
                 .timeout(Duration.ofMillis(Math.max(100, readTimeoutMs)))
                 .header("X-Webhook-Token", pullToken == null ? "" : pullToken)
