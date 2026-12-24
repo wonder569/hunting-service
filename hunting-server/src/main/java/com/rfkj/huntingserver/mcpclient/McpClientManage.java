@@ -1,6 +1,6 @@
 package com.rfkj.huntingserver.mcpclient;
 
-import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.modern.client.McpSyncClient;
 import org.springframework.stereotype.Component;
 
 /**

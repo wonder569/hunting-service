@@ -105,7 +105,16 @@ public class GroovyCore {
      * args 为业务参数，context 为会话级上下文。
      */
     public Object invoke(String toolName, Map<String, Object> args, Map<String, Object> context) {
-        CompiledTool tool = acquire(toolName);
+        return invoke(requireTool(toolName), args, context);
+    }
+
+    public Object invoke(CompiledTool tool, Map<String, Object> args, Map<String, Object> context) {
+        synchronized (this) {
+            if (tool.retired) {
+                throw new IllegalStateException("工具版本已更新，请重新调用: " + tool.name);
+            }
+            tool.active++;
+        }
         try {
             Map<String, Object> safeArgs = args == null ? Map.of() : args;
             Map<String, Object> safeContext = context == null ? new HashMap<>() : context;
@@ -151,16 +160,6 @@ public class GroovyCore {
     @PreDestroy
     public synchronized void shutdown() {
         clear();
-    }
-
-    /** 取出工具并登记一次在途调用，登记与退役互斥，避免关闭正在使用的类加载器。 */
-    private CompiledTool acquire(String toolName) {
-        synchronized (this) {
-            CompiledTool tool = tools.get(toolName);
-            if (tool == null) throw new IllegalArgumentException("未注册的工具: " + toolName);
-            tool.active++;
-            return tool;
-        }
     }
 
     private void release(CompiledTool tool) {

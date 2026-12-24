@@ -59,6 +59,19 @@ export function queryNodeTools(nodeId: number): Promise<AxiosResponse<NodeToolsV
   return request.get(`/edge-nodes/${nodeId}/tools`, { timeout: 30000 })
 }
 
+export interface InspectorExchange {
+  request: Record<string, unknown>
+  response: { result?: Record<string, unknown>; error?: { code: number; message: string }; [key: string]: unknown }
+  status: number
+  durationMs: number
+}
+
+export function inspectNode(nodeId: number, method: string, params: Record<string, unknown>,
+  capabilities: Record<string, unknown>, signal?: AbortSignal): Promise<AxiosResponse<InspectorExchange>> {
+  return request.post(`/edge-nodes/${nodeId}/inspector/request`, { method, params, capabilities },
+    { timeout: 125000, signal })
+}
+
 export function syncNodeTools(nodeId: number): Promise<AxiosResponse<NodeToolSyncResult>> {
   return request.post(`/edge-nodes/${nodeId}/tools/sync`, undefined, { timeout: 60000 })
 }

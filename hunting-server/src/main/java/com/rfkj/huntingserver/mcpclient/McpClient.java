@@ -8,8 +8,10 @@ import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.ChannelRepo;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
 import com.rfkj.huntingserver.scheduling.GroovySchedulerProperties;
-import io.modelcontextprotocol.client.McpSyncClient;
-import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.modern.McpSchema;
+import io.modelcontextprotocol.modern.client.McpSyncClient;
+import io.modelcontextprotocol.modern.client.transport.HttpClientMcpTransport;
+import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,9 +26,11 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * 节点 MCP 客户端的唯一管理器：按 nodeId 池化连接，按账号 + 渠道解析节点。
  *
- * <p>同一节点只保留一个 {@link McpSyncClient}；节点 URL / API Key / 端点变化时按签名自动重建。
- * 连接的创建与初始化只在「按节点的互斥锁」内进行，不占用 ConcurrentHashMap 的桶锁，
- * 因此不同节点可以并行初始化，慢节点也不会阻塞其它节点的缓存读取。</p>
+ * <p>协议为 2026-07-28 MODERN（无状态）：客户端构建不做 I/O，没有 initialize 握手或会话，
+ * 每个请求自带协议版本与客户端能力，并要求节点在 {@code _meta} 之外校验路由头。
+ * 同一节点只保留一个 {@link McpSyncClient}；节点 URL / API Key / 端点变化时按签名自动重建。
+ * 连接的创建只在「按节点的互斥锁」内进行，不占用 ConcurrentHashMap 的桶锁，
+ * 因此不同节点可以并行构建，慢节点也不会阻塞其它节点的缓存读取。</p>
  *
  * <p>账号 + 渠道 → 资源键使用 {@link ResourceKeys}，与节点侧 Profile 目录规则完全一致。</p>
  */
@@ -90,7 +94,6 @@ public class McpClient {
             }
             if (existing != null) {
                 log.info("节点 MCP 配置已变更，重建客户端 node={}", nodeId);
-                closeQuietly(existing.client, nodeId);
             }
             McpSyncClient created = buildClient(nodeId, nodeUrl, apiKey, endpoint);
             clients.put(nodeId, new Entry(created, signature));
@@ -111,21 +114,14 @@ public class McpClient {
         return invalidate(node.getId());
     }
 
-    /** 丢弃节点客户端（连接失效、节点重启或配置变更时调用），下次获取会重新初始化。 */
+    /** 丢弃节点客户端（传输失败、节点重启或配置变更时调用），下次获取会重新构建。 */
     public boolean invalidate(Integer nodeId) {
-        Entry removed = clients.remove(nodeId);
-        if (removed == null) {
-            return false;
-        }
-        closeQuietly(removed.client, nodeId);
-        return true;
+        return clients.remove(nodeId) != null;
     }
 
     @PreDestroy
     public void destroyAll() {
-        for (Integer nodeId : clients.keySet()) {
-            invalidate(nodeId);
-        }
+        clients.clear();
     }
 
     /**
@@ -159,29 +155,36 @@ public class McpClient {
     }
 
     private McpSyncClient buildClient(Integer nodeId, String nodeUrl, String apiKey, String endpoint) {
-        Duration initTimeout = Duration.ofSeconds(Math.max(1, properties.getMcpInitializationTimeoutSeconds()));
+        Duration connectTimeout = Duration.ofSeconds(Math.max(1, properties.getMcpInitializationTimeoutSeconds()));
         Duration requestTimeout = Duration.ofSeconds(Math.max(1, properties.getMcpRequestTimeoutSeconds()));
-        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder().header("X-MCP-Token", apiKey);
-        HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport
-                .builder(nodeUrl)
-                .endpoint(endpoint)
-                .requestBuilder(requestBuilder)
-                .connectTimeout(initTimeout)
-                .build();
-        McpSyncClient client = io.modelcontextprotocol.client.McpClient.sync(transport)
-                .requestTimeout(requestTimeout)
-                .initializationTimeout(initTimeout)
-                .build();
         try {
-            client.initialize();
+            HttpClientMcpTransport transport = HttpClientMcpTransport
+                    .builder(endpointUri(nodeUrl, endpoint))
+                    .connectTimeout(connectTimeout)
+                    .requestCustomizer(McpHttpRequestCustomizer.fromSync(
+                            (request, headers, context) -> headers.set("X-MCP-Token", apiKey)))
+                    .build();
+            McpSyncClient client = io.modelcontextprotocol.modern.client.McpClient.sync(transport)
+                    .clientInfo(McpSchema.Implementation.builder("hunting-server", "1.0").build())
+                    .roundTimeout(requestTimeout)
+                    .build();
             log.info("MCP client 已创建 node={}, url={}", nodeId, nodeUrl);
             return client;
         } catch (RuntimeException e) {
-            closeQuietly(client, nodeId);
-            log.warn("连接节点 MCP 失败 node={}, url={}: {}", nodeId, nodeUrl, describe(e));
-            throw new IllegalStateException("连接节点 MCP 失败：node=" + nodeId
+            log.warn("创建节点 MCP 客户端失败 node={}, url={}: {}", nodeId, nodeUrl, describe(e));
+            throw new IllegalStateException("创建节点 MCP 客户端失败：node=" + nodeId
                     + ", url=" + nodeUrl + ", " + describe(e), e);
         }
+    }
+
+    /** 拼接节点根地址与 MCP 端点；端点缺省或以 / 开头时都能拼成合法 URI。 */
+    private static URI endpointUri(String nodeUrl, String endpoint) {
+        String base = nodeUrl.endsWith("/") ? nodeUrl.substring(0, nodeUrl.length() - 1) : nodeUrl;
+        String path = endpoint == null || endpoint.isBlank() ? "/mcp" : endpoint.trim();
+        if (!path.startsWith("/")) {
+            path = "/" + path;
+        }
+        return URI.create(base + path);
     }
 
     private static String requireNodeUrl(EdgeNode node) {
@@ -205,14 +208,6 @@ public class McpClient {
             throw new IllegalStateException("节点未配置 API Key：" + node.getId());
         }
         return apiKey.trim();
-    }
-
-    private static void closeQuietly(McpSyncClient client, Integer nodeId) {
-        try {
-            client.close();
-        } catch (Exception e) {
-            log.warn("关闭 MCP client 失败 node={}: {}", nodeId, describe(e));
-        }
     }
 
     private static String describe(Throwable e) {

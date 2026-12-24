@@ -108,6 +108,9 @@
           />
         </div>
       </el-tab-pane>
+      <el-tab-pane label="MCP Inspector" name="inspector" lazy>
+        <McpInspector :node-id="nodeId" :tools="nodeTools" :active="visible && activeTab === 'inspector'" />
+      </el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="960px" top="3vh" destroy-on-close>
@@ -139,6 +142,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/AppForm.vue'
 import GroovyCodeEditor from '@/components/GroovyCodeEditor.vue'
+import McpInspector from './McpInspector.vue'
 import type { FormItem, PageData } from '@/components/types'
 import { getApiErrorMessage } from '@/services/crud'
 import type { EdgeNode } from '@/services/edgeNodes'
@@ -154,7 +158,7 @@ import {
   type GroovyScriptListItem,
 } from '@/services/groovyScripts'
 
-const props = defineProps<{ nodeInfo: Partial<EdgeNode> }>()
+const props = defineProps<{ nodeInfo: Partial<EdgeNode>; visible: boolean }>()
 
 const nodeId = computed<number | undefined>(() =>
   typeof props.nodeInfo?.id === 'number' ? props.nodeInfo.id : undefined,
@@ -162,7 +166,7 @@ const nodeId = computed<number | undefined>(() =>
 const nodeLabel = computed(() => props.nodeInfo?.nodeName?.trim() || '节点')
 const nodeUrl = computed(() => props.nodeInfo?.nodeUrl?.trim() || '')
 
-const activeTab = ref<'node' | 'scripts'>('node')
+const activeTab = ref<'node' | 'scripts' | 'inspector'>('node')
 const nodeTools = ref<NodeToolItem[]>([])
 const toolsLoading = ref(false)
 const toolsError = ref('')

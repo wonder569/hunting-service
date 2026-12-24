@@ -1,7 +1,7 @@
 package com.rfkj.huntingnode.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.modern.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -115,9 +115,7 @@ final class GroovyToolResults {
             // 服务端 describeLink 会把它原样放回描述符的 name 键，脚本作者看到的字段不变；
             // 稳定的内容寻址文件名走 _meta.file_name，供机器侧使用。
             String name = firstNonBlank(displayName, fileName, "artifact");
-            McpSchema.ResourceLink.Builder builder = McpSchema.ResourceLink.builder()
-                    .uri(uri)
-                    .name(name);
+            McpSchema.ResourceLink.Builder builder = McpSchema.ResourceLink.builder(uri, name);
             String description = str(artifact.get("description"));
             if (description != null) builder.description(description);
             if (mimeType != null) builder.mimeType(mimeType);

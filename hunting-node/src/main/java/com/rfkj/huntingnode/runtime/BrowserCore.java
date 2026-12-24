@@ -3,6 +3,7 @@ package com.rfkj.huntingnode.runtime;
 import com.rfkj.huntingcommon.ResourceKeys;
 import com.rfkj.huntingnode.cdpsdk.ChromeBrowser;
 import com.rfkj.huntingnode.cdpsdk.SystemBrowserResolver;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,9 +26,19 @@ public class BrowserCore {
 
     private static final Logger log = LoggerFactory.getLogger(BrowserCore.class);
 
+    /**
+     * 空闲回收总开关。开发调试时置 false：会话上下文不再被重置（标签页、滚动位置、登录态都留着），
+     * 浏览器进程也不再被回收，可以一直用 DevTools 接着看现场。
+     * <p>关掉后内存只增不减，仅限本地调试，不要带到线上。</p>
+     */
+    @Value("${app.browser.idle-evict-enabled:true}")
+    private boolean idleEvictEnabled = true;
+
+    /** 逻辑会话空闲超时；<=0 表示永不回收。超时只重置上下文，浏览器进程保留。 */
     @Value("${app.browser.session-idle-timeout-ms:600000}")
     private long sessionIdleTimeoutMs = 600000;
 
+    /** 浏览器实例空闲超时；<=0 表示永不回收。 */
     @Value("${app.browser.browser-idle-timeout-ms:1800000}")
     private long browserIdleTimeoutMs = 1800000;
 
@@ -230,10 +241,12 @@ public class BrowserCore {
 
     /**
      * 空闲回收：只关闭长时间未访问的逻辑会话，不销毁浏览器。
+     * idleTimeout <= 0 视为永不回收（否则 now - lastAccess > 0 恒成立，会把所有会话立刻清掉）。
      */
     public int evictIdle(Duration idleTimeout) {
-        long now = System.currentTimeMillis();
         long timeoutMs = idleTimeout.toMillis();
+        if (timeoutMs <= 0) return 0;
+        long now = System.currentTimeMillis();
         List<String> expired = new ArrayList<>();
         sessions.forEach((key, session) -> {
             if (now - session.getLastAccessAt() > timeoutMs) {
@@ -248,10 +261,12 @@ public class BrowserCore {
 
     /**
      * 浏览器池回收：仅销毁已释放且空闲超过 idleTimeout 的浏览器实例。
+     * idleTimeout <= 0 视为永不回收。
      */
     public int evictIdleBrowsers(Duration idleTimeout) {
-        long now = System.currentTimeMillis();
         long timeoutMs = idleTimeout.toMillis();
+        if (timeoutMs <= 0) return 0;
+        long now = System.currentTimeMillis();
         int closed = 0;
         for (String key : new ArrayList<>(browsers.keySet())) {
             ReentrantLock lock = lockOf(key);
@@ -273,9 +288,18 @@ public class BrowserCore {
         return closed;
     }
 
+    @PostConstruct
+    void logEvictPolicy() {
+        if (!idleEvictEnabled) {
+            log.warn("浏览器空闲回收已关闭（app.browser.idle-evict-enabled=false），"
+                    + "会话与浏览器进程都不会被回收，仅适用于本地调试");
+        }
+    }
+
     @Scheduled(fixedDelayString = "${app.browser.idle-evict-interval-ms:60000}",
             initialDelayString = "${app.browser.idle-evict-initial-delay-ms:60000}")
     public void scheduledEvictIdle() {
+        if (!idleEvictEnabled) return;
         try {
             int closedSessions = evictIdle(Duration.ofMillis(sessionIdleTimeoutMs));
             int closedBrowsers = evictIdleBrowsers(Duration.ofMillis(browserIdleTimeoutMs));

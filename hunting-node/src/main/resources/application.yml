@@ -12,22 +12,28 @@ spring:
   ai:
     mcp:
       server:
-        protocol: STATELESS
+        # 2026-07-28 无状态协议：每请求自带 _meta，无 initialize 握手与会话
+        protocol: MODERN
         # The node owns /mcp to preserve HTTP header routing and business-session ownership.
         capabilities:
           # 产物兜底取件依赖 resources/read，显式声明资源能力（默认即为 true）。
-          # STATELESS 下 resources/list 与 resources/read 都是普通请求响应，但没有 subscribe/listChanged 通知。
           resource: ${NODE_MCP_RESOURCE_CAPABILITY:true}
+        modern:
+          mcp-endpoint: ${NODE_MCP_ENDPOINT:/mcp}
 
 app:
   browser:
-    # 逻辑会话闲置超过该时长（毫秒）后释放上下文（浏览器进程保留复用）
-    session-idle-timeout-ms: 600000
-    # 浏览器实例空闲超过该时长（毫秒）后真正退出
-    browser-idle-timeout-ms: 1800000
+    # 空闲回收总开关：本地开发调试置 false，会话上下文与浏览器进程都不再被回收，
+    # 标签页/滚动位置/登录态全程保留，可以一直用 DevTools 接着看现场。
+    # 关掉后内存只增不减，仅限本地调试，不要带到线上。
+    idle-evict-enabled: ${BROWSER_IDLE_EVICT_ENABLED:true}
+    # 逻辑会话闲置超过该时长（毫秒）后释放上下文（浏览器进程保留复用）；<=0 表示永不回收
+    session-idle-timeout-ms: ${BROWSER_SESSION_IDLE_TIMEOUT_MS:600000}
+    # 浏览器实例空闲超过该时长（毫秒）后真正退出；<=0 表示永不回收
+    browser-idle-timeout-ms: ${BROWSER_BROWSER_IDLE_TIMEOUT_MS:1800000}
     # 回收扫描间隔与首次延迟（毫秒）
-    idle-evict-interval-ms: 60000
-    idle-evict-initial-delay-ms: 60000
+    idle-evict-interval-ms: ${BROWSER_IDLE_EVICT_INTERVAL_MS:60000}
+    idle-evict-initial-delay-ms: ${BROWSER_IDLE_EVICT_INITIAL_DELAY_MS:60000}
     # 枚举系统安装的 Chrome / Edge，使用第一个找到的浏览器，通过原生 CDP（非 Selenium）驱动
     page-load-timeout-ms: 30000
     # 点击后探测“是否触发整页导航”的窗口（毫秒）：窗口内主框架开始加载才等待 load 完成。
@@ -64,8 +70,8 @@ app:
     humanize:
       enabled: ${BROWSER_HUMANIZE_ENABLED:true}
       # 每次操作前的随机停顿（毫秒）
-      action-delay-min-ms: ${BROWSER_HUMANIZE_ACTION_DELAY_MIN_MS:120}
-      action-delay-max-ms: ${BROWSER_HUMANIZE_ACTION_DELAY_MAX_MS:420}
+      action-delay-min-ms: ${BROWSER_HUMANIZE_ACTION_DELAY_MIN_MS:350}
+      action-delay-max-ms: ${BROWSER_HUMANIZE_ACTION_DELAY_MAX_MS:1200}
       # 鼠标轨迹每步之间的随机间隔（毫秒）
       mouse-step-delay-min-ms: ${BROWSER_HUMANIZE_MOUSE_STEP_DELAY_MIN_MS:8}
       mouse-step-delay-max-ms: ${BROWSER_HUMANIZE_MOUSE_STEP_DELAY_MAX_MS:26}
@@ -89,8 +95,29 @@ app:
       scroll-step-max-px: ${BROWSER_HUMANIZE_SCROLL_STEP_MAX_PX:260}
       scroll-step-delay-min-ms: ${BROWSER_HUMANIZE_SCROLL_STEP_DELAY_MIN_MS:40}
       scroll-step-delay-max-ms: ${BROWSER_HUMANIZE_SCROLL_STEP_DELAY_MAX_MS:130}
+      # 重尾停留（op.dwell / op.idleDrift）：对数正态采样，中位数取区间几何均值。
+      # sigma 越大尾巴越重；tail-cap 是相对区间上限的软截断倍数，只防离谱采样，
+      # 不做硬截断——硬截断会在上限处堆积，反而形成可识别的节奏。
+      dwell-sigma: ${BROWSER_HUMANIZE_DWELL_SIGMA:0.55}
+      dwell-tail-cap: ${BROWSER_HUMANIZE_DWELL_TAIL_CAP:2.5}
+      # 阅读期微动作（op.idleDrift）：小幅鼠标漂移 + 偶发滚轮，不点击
+      drift-move-min-px: ${BROWSER_HUMANIZE_DRIFT_MOVE_MIN_PX:12}
+      drift-move-max-px: ${BROWSER_HUMANIZE_DRIFT_MOVE_MAX_PX:90}
+      drift-pause-min-ms: ${BROWSER_HUMANIZE_DRIFT_PAUSE_MIN_MS:700}
+      drift-pause-max-ms: ${BROWSER_HUMANIZE_DRIFT_PAUSE_MAX_MS:2600}
+      drift-wheel-probability: ${BROWSER_HUMANIZE_DRIFT_WHEEL_PROBABILITY:0.28}
+      drift-wheel-min-px: ${BROWSER_HUMANIZE_DRIFT_WHEEL_MIN_PX:40}
+      drift-wheel-max-px: ${BROWSER_HUMANIZE_DRIFT_WHEEL_MAX_PX:160}
 
 hunting:
+  tasks:
+    database: ${NODE_TASKS_DATABASE:${user.home}/.hunting/tasks/tasks.sqlite}
+    ttl-ms: ${NODE_TASKS_TTL_MS:86400000}
+    poll-interval-ms: ${NODE_TASKS_POLL_INTERVAL_MS:1000}
+    max-concurrent: ${NODE_TASKS_MAX_CONCURRENT:16}
+    execution-timeout-ms: ${NODE_TASKS_EXECUTION_TIMEOUT_MS:3600000}
+    purge-interval-ms: ${NODE_TASKS_PURGE_INTERVAL_MS:60000}
+    tools: ${NODE_TASKS_TOOLS:*}
   tools:
     # 节点启动后从 hunting-server 拉取全部已启用 Groovy 脚本
     source:

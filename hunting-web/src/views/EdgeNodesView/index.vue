@@ -43,7 +43,7 @@
       </el-table>
     </el-drawer>
     <el-drawer v-model="toolsVisible"  size="80%"  title="工具管理">
-      <ToolsList :node-info="nodeInfo"></ToolsList>
+      <ToolsList :node-info="nodeInfo" :visible="toolsVisible"></ToolsList>
     </el-drawer>
   </AppPage>
 </template>

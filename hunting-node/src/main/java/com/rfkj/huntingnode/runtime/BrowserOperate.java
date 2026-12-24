@@ -9,6 +9,13 @@ import groovy.lang.Closure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -80,6 +87,57 @@ public class BrowserOperate {
                        vh: window.innerHeight || document.documentElement.clientHeight || 720 };
             }
             """;
+
+    /** 元素截图用：隐藏滚动条，避免滚动出现/消失时布局宽度跳动导致切片横向错位。 */
+    private static final String CAPTURE_HIDE_SCROLLBAR_ID = "__hunting_capture_hide_scrollbar";
+
+    /** 元素截图用：元素文档坐标（视口坐标 + 滚动偏移）与文档/视口尺寸。 */
+    private static final String CAPTURE_GEOMETRY_FN = """
+            function () {
+              var r = this.getBoundingClientRect();
+              var se = document.scrollingElement || document.documentElement;
+              return { x: r.left + (window.scrollX || 0), y: r.top + (window.scrollY || 0),
+                       w: r.width, h: r.height,
+                       vw: window.innerWidth || document.documentElement.clientWidth || 1280,
+                       vh: window.innerHeight || document.documentElement.clientHeight || 720,
+                       docH: Math.max(se ? se.scrollHeight : 0, document.body ? document.body.scrollHeight : 0) };
+            }
+            """;
+
+    /**
+     * 元素截图用：当前滚动位置与遮挡容器的 fixed/sticky 元素最大底部（CSS 像素）。
+     * 只统计横向与元素有交叠、且当前在视口内可见的固定层，避免把右侧浮钮/底部条误算进来。
+     */
+    private static final String CAPTURE_SLICE_STATE_FN = """
+            function () {
+              var er = this.getBoundingClientRect();
+              var overlayBottom = 0;
+              var all = document.querySelectorAll('*');
+              for (var i = 0; i < all.length; i++) {
+                var e = all[i];
+                var st = window.getComputedStyle(e);
+                if (!st || (st.position !== 'fixed' && st.position !== 'sticky')) continue;
+                var r = e.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0) continue;
+                if (r.right <= er.left + 20 || r.left >= er.right - 20) continue;
+                if (r.bottom <= 0 || r.top >= window.innerHeight) continue;
+                if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity) === 0) continue;
+                if (r.bottom > overlayBottom) overlayBottom = r.bottom;
+              }
+              return { scrollY: window.scrollY || 0,
+                       vw: window.innerWidth || document.documentElement.clientWidth || 1280,
+                       vh: window.innerHeight || document.documentElement.clientHeight || 720,
+                       overlayBottom: Math.ceil(overlayBottom) };
+            }
+            """;
+
+    /** 截图切片稳定等待：滚动后等吸顶/懒加载布局落定再抓帧。 */
+    private static final long CAPTURE_SETTLE_MS = 350;
+
+    /** 单个截图切片：一张整视口 PNG 及其负责的页面纵向区间（CSS 像素）。 */
+    private record CaptureSlice(byte[] png, double scrollY, double vw, double vh,
+                                double bandStart, double bandEnd) {
+    }
 
     private static final String FOCUS_AND_SELECT_FN = """
             function () {
@@ -189,6 +247,11 @@ public class BrowserOperate {
     }
 
     private void ensureActive() {
+        com.rfkj.huntingnode.tasks.execution.TaskExecution task =
+                com.rfkj.huntingnode.tasks.execution.TaskExecution.current();
+        if (task != null) {
+            task.checkCancelled();
+        }
         if (!active) {
             throw new IllegalStateException("浏览器操作句柄已失效：只能在 browserManage.with/withSession 闭包内使用");
         }
@@ -847,6 +910,85 @@ public class BrowserOperate {
         human.randomPause(minMs, maxMs);
     }
 
+    /**
+     * 重尾停留：模拟真人阅读/扫视的时长分布（对数正态，偶尔远超区间上限）。
+     * 与 {@link #randomWait} 一样是脚本显式调用，不受拟人开关影响。
+     *
+     * <p>长停留一律用本方法，{@code randomWait} 只留给短间隔——
+     * 均匀分布的长停留重复几十次本身就是可识别的节奏指纹。</p>
+     */
+    public void dwell(long minMs, long maxMs) {
+        requireWaitRange(minMs, maxMs);
+        HumanBehavior.sleep(human.dwellMs(minMs, maxMs));
+    }
+
+    /**
+     * 阅读期微动作：停留期间做小幅鼠标漂移，偶尔滚一两格滚轮，全程不点击。
+     * 真人看页面时指针不会一直冻在上次点击的落点上。
+     *
+     * <p>总时长按重尾分布采样（与 {@link #dwell} 同一套分布）；
+     * 关闭拟人时退化为纯等待，不产生任何输入事件。</p>
+     */
+    public void idleDrift(long minMs, long maxMs) {
+        requireWaitRange(minMs, maxMs);
+        long total = human.dwellMs(minMs, maxMs);
+        if (!human.isEnabled()) {
+            HumanBehavior.sleep(total);
+            return;
+        }
+        ChromeBrowser p = page();
+        double[] viewport = viewportOf(p);
+        double vw = viewport[0];
+        double vh = viewport[1];
+        long deadline = System.nanoTime() + Duration.ofMillis(total).toNanos();
+        while (System.nanoTime() < deadline) {
+            human.driftPause();
+            if (System.nanoTime() >= deadline) break;
+            double px = session.getPointerX();
+            double py = session.getPointerY();
+            if (Double.isNaN(px) || Double.isNaN(py) || px <= 0 || py <= 0 || px >= vw || py >= vh) {
+                px = vw * human.randomDouble(0.35, 0.65);
+                py = vh * human.randomDouble(0.35, 0.65);
+            }
+            int move = Math.max(1, human.driftMovePx());
+            double nx = clamp(px + human.randomDouble(-move, move), 1, vw - 1);
+            double ny = clamp(py + human.randomDouble(-move, move), 1, vh - 1);
+            humanMoveTo(p, nx, ny);
+            if (human.driftWheel()) {
+                int step = Math.max(1, human.driftWheelPx());
+                double[] point = wheelPoint(p, vw, vh);
+                // 阅读时上下都可能滚，方向随机
+                p.dispatchMouseWheel(point[0], point[1], 0, human.randomDouble(0, 1) < 0.5 ? -step : step);
+            }
+        }
+    }
+
+    private static void requireWaitRange(long minMs, long maxMs) {
+        if (minMs < 0 || maxMs < 0) {
+            throw new IllegalArgumentException("等待时长不能小于 0");
+        }
+        if (maxMs < minMs) {
+            throw new IllegalArgumentException("maxMs 不能小于 minMs");
+        }
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /** 当前视口尺寸（CSS 像素），读不到时退回 1280×720。 */
+    private double[] viewportOf(ChromeBrowser p) {
+        try {
+            Object vp = p.evaluateValue("({w: window.innerWidth || 1280, h: window.innerHeight || 720})");
+            if (vp instanceof Map<?, ?> map) {
+                return new double[]{Math.max(1, num(map.get("w"))), Math.max(1, num(map.get("h")))};
+            }
+        } catch (RuntimeException e) {
+            log.debug("读取视口尺寸失败，退回默认值: {}", e.getMessage());
+        }
+        return new double[]{1280, 720};
+    }
+
     // ---------------------------------------------------------------- human-like helpers
 
     /**
@@ -945,16 +1087,12 @@ public class BrowserOperate {
         try {
             Object raw = p.evaluateValue("({x: window.scrollX || 0, y: window.scrollY || 0})");
             if (raw instanceof Map<?, ?> map) {
-                return new double[]{numOrZero(map.get("x")), numOrZero(map.get("y"))};
+                return new double[]{num(map.get("x")), num(map.get("y"))};
             }
         } catch (RuntimeException e) {
             log.debug("读取页面滚动偏移失败，按 0 处理: {}", e.getMessage());
         }
         return new double[]{0, 0};
-    }
-
-    private static double numOrZero(Object value) {
-        return value instanceof Number n ? n.doubleValue() : 0;
     }
 
     /** 点击/悬停落点：元素中心叠加小范围随机偏移，避免永远命中几何中心。 */
@@ -1036,17 +1174,9 @@ public class BrowserOperate {
         if (!Double.isNaN(px) && !Double.isNaN(py)) {
             return new double[]{px, py};
         }
-        double vw = 1280;
-        double vh = 720;
-        try {
-            Object vp = p.evaluateValue("({w: window.innerWidth || 1280, h: window.innerHeight || 720})");
-            if (vp instanceof Map<?, ?> map) {
-                vw = Math.max(1, num(map.get("w")));
-                vh = Math.max(1, num(map.get("h")));
-            }
-        } catch (RuntimeException ignored) {
-        }
-        return new double[]{vw * human.randomDouble(0.25, 0.75), vh * human.randomDouble(0.25, 0.75)};
+        double[] viewport = viewportOf(p);
+        return new double[]{viewport[0] * human.randomDouble(0.25, 0.75),
+                viewport[1] * human.randomDouble(0.25, 0.75)};
     }
 
     /** 按可见文本选择原生 select 选项；未找到返回 false。 */
@@ -1126,6 +1256,20 @@ public class BrowserOperate {
         return switchTab(tabs.get(index));
     }
 
+    /**
+     * 关闭指定标签页（targetId 来自 listTabs），用于及时收掉详情页签避免堆积。
+     * 不能关闭当前正在操作的页签——先 switchTab 到要保留的页签再关。
+     *
+     * @return true 表示确实关掉了；目标不存在或就是当前页签时返回 false（不抛异常）
+     */
+    public boolean closeTab(String targetId) {
+        if (targetId == null || targetId.isBlank()) {
+            throw new IllegalArgumentException("targetId 不能为空");
+        }
+        ensureActive();
+        return page().closeTab(targetId);
+    }
+
     /** 当前页面 HTML 源码。 */
     public String pageSource() {
         String html = page().evaluateString("document.documentElement ? document.documentElement.outerHTML : ''");
@@ -1148,22 +1292,212 @@ public class BrowserOperate {
     }
 
     /**
-     * 元素截图：先拟人滚动到元素，再按其 CSS 像素矩形裁剪。
-     * 元素不在 DOM 或超时不可见时抛 {@link BrowserElementNotFoundException}。
+     * 元素截图：按元素 CSS 尺寸滚动拼接成一张 PNG，支持高度超过一屏的容器。
      *
-     * <p>注意：{@code captureBeyondViewport=true} 的 clip 用的是<b>文档坐标</b>，
-     * 而 getBoundingClientRect 给的是视口坐标，必须补上页面滚动偏移。
-     * 元素被祖先容器的 overflow 裁剪时，截图只包含实际绘制出来的部分——
-     * 内层滚动容器里被滚出去的内容不会出现在图里，这种页面要改用整页截图或分段拼接。</p>
+     * <p>为什么不用 {@code Page.captureScreenshot} 的 clip：clip 在页面存在缩放（DPR ≠ 1）
+     * 或使用 captureBeyondViewport 时会出现坐标偏移（实测 51job 简历页整体左移一个 padding），
+     * 且 {@code screenshotRegion} 超出视口部分需要靠 captureBeyondViewport 重排页面。
+     * 这里改为只抓整视口截图再裁剪拼接：</p>
+     * <ol>
+     *   <li>临时隐藏滚动条，避免滚动前后布局宽度跳动；</li>
+     *   <li>按视口步进滚动，每屏抓一张整视口截图；</li>
+     *   <li>每屏动态测量遮挡元素的 fixed/sticky 浮层（如吸顶头部）最大底部，只取浮层以下、
+     *       且不与上一片重叠的页面区间，避免拼缝处出现导航条或内容被盖；</li>
+     *   <li>用 ImageIO 按 CSS 尺寸裁剪每片并纵向拼成最终 PNG；结束后恢复原滚动位置。</li>
+     * </ol>
+     *
+     * <p>局限：元素被自身或祖先的 overflow 裁剪、且内部滚动容器不在页面滚动链上时，
+     * 只能截到当前可见部分（与旧实现一致）。</p>
+     *
+     * @param selector       CSS 选择器（取第一个可见元素）
+     * @param timeoutSeconds 等待元素可见的超时秒数
+     * @return PNG 字节（非 base64）
+     * @throws BrowserElementNotFoundException 元素不可见或不存在
      */
     public byte[] screenshotElement(String selector, long timeoutSeconds) {
         ChromeBrowser p = page();
-        return withVisibleElement(selector, timeoutSeconds, objectId -> {
-            scrollIntoViewHuman(p, objectId, timeoutSeconds);
-            double[] rect = rectOf(p, objectId);
-            double[] scroll = scrollOffsetOf(p);
-            return p.screenshotRegion(rect[0] + scroll[0], rect[1] + scroll[1], rect[2], rect[3]);
-        });
+        return withVisibleElement(selector, timeoutSeconds, objectId -> captureElementStitched(p, selector, objectId));
+    }
+
+    /**
+     * 滚动拼接元素截图：元素文档坐标 → 逐屏抓图 → 剔除固定浮层遮挡 → 按 CSS 矩形裁剪拼接。
+     * 全过程临时隐藏滚动条并恢复原滚动位置。
+     */
+    private byte[] captureElementStitched(ChromeBrowser p, String selector, String objectId) {
+        double[] originalScroll = scrollOffsetOf(p);
+        boolean injected = false;
+        try {
+            Object injectedRaw = p.evaluateValue("(function () {"
+                    + " if (document.getElementById('" + CAPTURE_HIDE_SCROLLBAR_ID + "')) return false;"
+                    + " var s = document.createElement('style');"
+                    + " s.id = '" + CAPTURE_HIDE_SCROLLBAR_ID + "';"
+                    + " s.textContent = 'html::-webkit-scrollbar{display:none!important}';"
+                    + " (document.head || document.documentElement).appendChild(s);"
+                    + " return true; })()");
+            injected = Boolean.TRUE.equals(injectedRaw);
+            if (injected) {
+                sleep(150);
+            }
+
+            Map<?, ?> geometry = asMap(p.callFunction(objectId, CAPTURE_GEOMETRY_FN), "读取元素几何信息失败");
+            double x = num(geometry.get("x"));
+            double y = num(geometry.get("y"));
+            double w = num(geometry.get("w"));
+            double h = num(geometry.get("h"));
+            double vh = Math.max(1, num(geometry.get("vh")));
+            double docH = num(geometry.get("docH"));
+            if (w <= 0 || h <= 0) {
+                throw new CdpException("元素尺寸为 0，无法截图: width=" + w + ", height=" + h);
+            }
+            double top = Math.max(0, Math.floor(y));
+            double bottom = Math.ceil(y + h);
+            double maxScroll = Math.max(0, docH - vh);
+
+            // 先把元素顶部放到视口上部（留 200px 余量），若被吸顶浮层盖住再往回退
+            double scroll = clamp(top - 200, 0, maxScroll);
+            scrollPageTo(p, scroll);
+            sleep(CAPTURE_SETTLE_MS);
+            Map<?, ?> state = asMap(p.callFunction(objectId, CAPTURE_SLICE_STATE_FN), "读取遮挡信息失败");
+            for (int adjust = 0; adjust < 3; adjust++) {
+                double overlay = num(state.get("overlayBottom"));
+                double currentScroll = num(state.get("scrollY"));
+                if (overlay <= 0 || top - currentScroll >= overlay + 2) break;
+                double next = clamp(currentScroll - (overlay + 2 - (top - currentScroll)), 0, maxScroll);
+                if (next >= currentScroll - 0.5) break;
+                scrollPageTo(p, next);
+                sleep(CAPTURE_SETTLE_MS);
+                state = asMap(p.callFunction(objectId, CAPTURE_SLICE_STATE_FN), "读取遮挡信息失败");
+            }
+
+            List<CaptureSlice> slices = new ArrayList<>();
+            double covered = 0;
+            for (int index = 0; index < 40; index++) {
+                state = asMap(p.callFunction(objectId, CAPTURE_SLICE_STATE_FN), "读取遮挡信息失败");
+                double currentScroll = num(state.get("scrollY"));
+                double vw = Math.max(1, num(state.get("vw")));
+                double currentVh = Math.max(1, num(state.get("vh")));
+                double overlay = num(state.get("overlayBottom"));
+                byte[] png = p.screenshot();
+
+                double bandStart = index == 0 ? top : Math.max(top, Math.max(covered, currentScroll + overlay + 2));
+                double bandEnd = Math.min(bottom, currentScroll + currentVh);
+                if (bandStart > covered + 0.5 && index > 0) {
+                    log.warn("元素截图切片存在间隙: selector={}, covered={}, bandStart={}（浮层高度变化）",
+                            selector, covered, bandStart);
+                }
+                if (bandEnd > bandStart + 0.5) {
+                    slices.add(new CaptureSlice(png, currentScroll, vw, currentVh, bandStart, bandEnd));
+                    covered = Math.max(covered, bandEnd);
+                } else {
+                    log.debug("元素截图切片无有效区域: scroll={}, overlay={}, band=[{}, {}]",
+                            currentScroll, overlay, bandStart, bandEnd);
+                }
+                if (covered >= bottom - 0.5) {
+                    break;
+                }
+                if (currentScroll >= maxScroll - 0.5) {
+                    log.warn("元素截图已滚到底仍有未覆盖区域（元素可能被内部滚动容器裁剪）: covered={}, bottom={}",
+                            covered, bottom);
+                    break;
+                }
+                // 下一屏滚动到"本片已覆盖位置 - 浮层高度"：刚好把新视口可用区域顶到 covered，不重不漏
+                double nextScroll = Math.floor(covered - overlay - 2);
+                if (nextScroll <= currentScroll + 1) {
+                    nextScroll = Math.min(maxScroll, currentScroll + Math.max(200, currentVh - overlay - 10));
+                }
+                scrollPageTo(p, Math.min(maxScroll, nextScroll));
+                sleep(CAPTURE_SETTLE_MS);
+            }
+            if (slices.isEmpty()) {
+                throw new CdpException("元素截图未采集到有效切片");
+            }
+            return stitchSlices(slices, x, top, w, bottom);
+        } finally {
+            try {
+                if (injected) {
+                    p.evaluateValue("(function () {"
+                            + " var s = document.getElementById('" + CAPTURE_HIDE_SCROLLBAR_ID + "');"
+                            + " if (s && s.parentNode) s.parentNode.removeChild(s);"
+                            + " return true; })()");
+                }
+                scrollPageTo(p, originalScroll[0], originalScroll[1]);
+            } catch (RuntimeException e) {
+                log.debug("恢复滚动位置/移除截图样式失败: {}", e.getMessage());
+            }
+        }
+    }
+
+    /** 瞬时滚动到页面指定纵坐标（禁用平滑滚动，保证截图位置可控）。 */
+    private static void scrollPageTo(ChromeBrowser p, double top) {
+        scrollPageTo(p, 0, top);
+    }
+
+    /** 瞬时滚动到页面指定坐标（禁用平滑滚动，保证截图位置可控）。 */
+    private static void scrollPageTo(ChromeBrowser p, double left, double top) {
+        p.evaluateValue("(function () {"
+                + " window.scrollTo({ top: " + jsNumber(Math.max(0, top))
+                + ", left: " + jsNumber(Math.max(0, left)) + ", behavior: 'instant' });"
+                + " return window.scrollY || 0; })()");
+    }
+
+    private static String jsNumber(double value) {
+        return Double.toString(value);
+    }
+
+    private static Map<?, ?> asMap(Object value, String message) {
+        if (value instanceof Map<?, ?> map) {
+            return map;
+        }
+        throw new CdpException(message + ": " + value);
+    }
+
+    /** 裁剪各切片并按页面纵向坐标拼成最终 PNG；输出像素比例 = 截图像素 / CSS 像素。 */
+    private static byte[] stitchSlices(List<CaptureSlice> slices, double x, double top, double w, double bottom) {
+        try {
+            BufferedImage first = ImageIO.read(new ByteArrayInputStream(slices.get(0).png()));
+            if (first == null) {
+                throw new CdpException("截图数据无法解码为 PNG");
+            }
+            double scale = first.getWidth() / slices.get(0).vw();
+            int canvasWidth = Math.max(1, (int) Math.round(w * scale));
+            int canvasHeight = Math.max(1, (int) Math.round((bottom - top) * scale));
+            BufferedImage canvas = new BufferedImage(canvasWidth, canvasHeight, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = canvas.createGraphics();
+            try {
+                g.setColor(Color.WHITE);
+                g.fillRect(0, 0, canvasWidth, canvasHeight);
+                for (int i = 0; i < slices.size(); i++) {
+                    CaptureSlice slice = slices.get(i);
+                    BufferedImage img = i == 0 ? first : ImageIO.read(new ByteArrayInputStream(slice.png()));
+                    if (img == null) {
+                        continue;
+                    }
+                    double k = img.getWidth() / slice.vw();
+                    int srcLeft = clampInt((int) Math.round(x * k), 0, img.getWidth());
+                    int srcRight = clampInt((int) Math.round((x + w) * k), 0, img.getWidth());
+                    int srcTop = clampInt((int) Math.round((slice.bandStart - slice.scrollY) * k), 0, img.getHeight());
+                    int srcBottom = clampInt((int) Math.round((slice.bandEnd - slice.scrollY) * k), 0, img.getHeight());
+                    if (srcRight <= srcLeft || srcBottom <= srcTop) {
+                        continue;
+                    }
+                    int dstTop = (int) Math.round((slice.bandStart - top) * scale);
+                    int dstBottom = (int) Math.round((slice.bandEnd - top) * scale);
+                    g.drawImage(img, 0, dstTop, canvasWidth, dstBottom,
+                            srcLeft, srcTop, srcRight, srcBottom, null);
+                }
+            } finally {
+                g.dispose();
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ImageIO.write(canvas, "png", out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new CdpException("元素截图拼接失败: " + e.getMessage(), e);
+        }
+    }
+
+    private static int clampInt(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     /**
@@ -1204,6 +1538,7 @@ public class BrowserOperate {
         ensureActive();
         long deadline = System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos();
         while (true) {
+            ensureActive();
             try {
                 if (Boolean.TRUE.equals(condition.call())) {
                     return true;

@@ -9,14 +9,14 @@ import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.ChannelRepo;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
 import com.rfkj.huntingserver.service.ArtifactService;
-import io.modelcontextprotocol.client.McpSyncClient;
-import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.modern.McpException;
+import io.modelcontextprotocol.modern.McpSchema;
+import io.modelcontextprotocol.modern.client.McpSyncClient;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
@@ -30,8 +30,10 @@ import java.util.Set;
  * 节点 MCP 调用门面：账号/渠道解析、参数注入、结果解包与工具清单读取。
  *
  * <p>连接由 {@link McpClient} 统一池化（按 nodeId + 配置签名），本类不再自己维护客户端缓存。
- * 节点当前暴露的是「同步工具」：一次 tools/call 直接返回业务结果，没有作业提交/轮询接口，
- * 因此业务调用一律走 {@link #callToolForAccount}，由服务端注入账号与渠道后同步执行。</p>
+ * 节点使用 2026-07-28 MODERN 无状态协议：每个请求独立携带协议版本与能力声明，没有会话，
+ * 传输失败时丢弃池化客户端即可重试。节点当前暴露的是「同步工具」：一次 tools/call 直接返回
+ * 业务结果，没有作业提交/轮询接口，因此业务调用一律走 {@link #callToolForAccount}，
+ * 由服务端注入账号与渠道后同步执行。</p>
  *
  * <p>节点级工具（目前只有 {@value #HEALTH_TOOL}）不需要账号，可用 {@link #callTool} 直接调用。</p>
  */
@@ -132,28 +134,11 @@ public class NodeMcpClients implements AutoCloseable {
     public List<McpSchema.Tool> listToolDefinitions(Integer nodeId) {
         McpSyncClient client = mcpClient.forNode(nodeId);
         try {
-            List<McpSchema.Tool> tools = new ArrayList<>(client.listTools().tools());
+            List<McpSchema.Tool> tools = new ArrayList<>(client.listTools().list().tools());
             touch(nodeId);
             return tools;
-        } catch (RuntimeException first) {
-            mcpClient.invalidate(nodeId);
-            if (!isClosedTransport(first)) {
-                log.warn("读取节点工具失败 node={}: {}", nodeId, describe(first));
-                throw new NodeTransportException("读取节点工具失败：node=" + nodeId + ", " + describe(first), first);
-            }
-            // 复用的 MCP 会话可能被节点重启/空闲回收关闭；丢弃后重连一次再读取
-            log.warn("读取节点工具时 MCP 传输已关闭，重连后重试 node={}", nodeId);
-            McpSyncClient reconnected = mcpClient.forNode(nodeId);
-            try {
-                List<McpSchema.Tool> tools = new ArrayList<>(reconnected.listTools().tools());
-                touch(nodeId);
-                return tools;
-            } catch (RuntimeException second) {
-                mcpClient.invalidate(nodeId);
-                log.warn("重连后读取节点工具仍失败 node={}: {}", nodeId, describe(second));
-                throw new NodeTransportException("读取节点工具失败（已重连一次）：node=" + nodeId
-                        + ", " + describe(second), second);
-            }
+        } catch (RuntimeException e) {
+            throw nodeReadFailure("读取节点工具", nodeId, e);
         }
     }
 
@@ -168,7 +153,7 @@ public class NodeMcpClients implements AutoCloseable {
             return List.of();
         }
         try {
-            return new ArrayList<>(client.listResources().resources());
+            return new ArrayList<>(client.resources().list().resources());
         } catch (RuntimeException e) {
             throw nodeReadFailure("读取节点 MCP 资源", nodeId, e);
         }
@@ -180,7 +165,7 @@ public class NodeMcpClients implements AutoCloseable {
             return List.of();
         }
         try {
-            return new ArrayList<>(client.listResourceTemplates().resourceTemplates());
+            return new ArrayList<>(client.resourceTemplates().list().resourceTemplates());
         } catch (RuntimeException e) {
             throw nodeReadFailure("读取节点 MCP 资源模板", nodeId, e);
         }
@@ -195,7 +180,7 @@ public class NodeMcpClients implements AutoCloseable {
             throw new IllegalStateException("节点未声明 MCP resources 能力：node=" + nodeId);
         }
         try {
-            return client.readResource(new McpSchema.ReadResourceRequest(uri.trim()));
+            return client.resource(uri.trim()).read();
         } catch (RuntimeException e) {
             throw nodeReadFailure("读取节点 MCP 资源内容", nodeId, e);
         }
@@ -208,7 +193,7 @@ public class NodeMcpClients implements AutoCloseable {
             return List.of();
         }
         try {
-            return new ArrayList<>(client.listPrompts().prompts());
+            return new ArrayList<>(client.prompts().list().prompts());
         } catch (RuntimeException e) {
             throw nodeReadFailure("读取节点 MCP 提示词", nodeId, e);
         }
@@ -222,9 +207,16 @@ public class NodeMcpClients implements AutoCloseable {
         if (!supportsPrompts(client)) {
             throw new IllegalStateException("节点未声明 MCP prompts 能力：node=" + nodeId);
         }
+        Map<String, String> promptArguments = new LinkedHashMap<>();
+        if (arguments != null) {
+            arguments.forEach((key, value) -> {
+                if (key != null && value != null) {
+                    promptArguments.put(key, String.valueOf(value));
+                }
+            });
+        }
         try {
-            return client.getPrompt(new McpSchema.GetPromptRequest(
-                    name.trim(), arguments == null ? Map.of() : arguments));
+            return client.prompt(name.trim()).arguments(promptArguments).get();
         } catch (RuntimeException e) {
             throw nodeReadFailure("读取节点 MCP 提示词内容", nodeId, e);
         }
@@ -252,7 +244,12 @@ public class NodeMcpClients implements AutoCloseable {
     private Object invoke(Integer nodeId, String toolName, Map<String, Object> args, McpSyncClient client) {
         McpSchema.CallToolResult result;
         try {
-            result = client.callTool(new McpSchema.CallToolRequest(toolName, args));
+            result = client.tool(toolName).arguments(args).call();
+        } catch (McpException e) {
+            // 节点已给出 JSON-RPC 错误响应：结果已知，不按传输失败重试
+            log.warn("调用节点 MCP 工具被拒绝 node={}, tool={}: {}", nodeId, toolName, describe(e));
+            throw new IllegalStateException("节点 MCP 工具执行失败：node=" + nodeId
+                    + ", tool=" + toolName + ", " + describe(e), e);
         } catch (RuntimeException e) {
             // 传输层失败：结果未知，丢弃缓存交由调用方决定是否重试
             mcpClient.invalidate(nodeId);
@@ -320,12 +317,12 @@ public class NodeMcpClients implements AutoCloseable {
     }
 
     private static boolean supportsResources(McpSyncClient client) {
-        McpSchema.ServerCapabilities capabilities = client.getServerCapabilities();
+        McpSchema.ServerCapabilities capabilities = client.discover().capabilities();
         return capabilities != null && capabilities.resources() != null;
     }
 
     private static boolean supportsPrompts(McpSyncClient client) {
-        McpSchema.ServerCapabilities capabilities = client.getServerCapabilities();
+        McpSchema.ServerCapabilities capabilities = client.discover().capabilities();
         return capabilities != null && capabilities.prompts() != null;
     }
 
@@ -517,27 +514,6 @@ public class NodeMcpClients implements AutoCloseable {
     @PreDestroy
     public void close() {
         mcpClient.destroyAll();
-    }
-
-    private static boolean isClosedTransport(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            if (current instanceof ClosedChannelException) {
-                return true;
-            }
-            String message = current.getMessage();
-            if (message != null) {
-                String normalized = message.toLowerCase(Locale.ROOT);
-                if (normalized.contains("closed") || normalized.contains("not connected")) {
-                    return true;
-                }
-            }
-            if (current.getCause() == current) {
-                break;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 
     private static String describe(Throwable throwable) {

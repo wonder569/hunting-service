@@ -176,6 +176,12 @@ public class ChromeBrowser implements AutoCloseable {
                 log.debug("注入初始化脚本失败: {}", e.getMessage());
             }
             browser.activateMain();
+            // 端口是 --remote-debugging-port=0 随机分配的，只落在 Profile 的 DevToolsActivePort 里，
+            // 打出来便于人工用 DevTools 接上去看现场（排查布局/截图问题时尤其有用）
+            log.info("CDP 调试就绪 ==> pid={}, port={}, profile={}",
+                    process.pid(), port, profileDir.toAbsolutePath());
+            log.info("CDP 调试入口 ==> http://127.0.0.1:{}/json/list , ws://127.0.0.1:{}{}",
+                    port, port, wsPath);
             return browser;
         } catch (RuntimeException e) {
             // 先关连接再杀进程：否则 WebSocket 与 HttpClient 线程会随失败的启动一起泄漏。
@@ -625,7 +631,11 @@ public class ChromeBrowser implements AutoCloseable {
         return captureScreenshot(params);
     }
 
-    /** 按 CSS 像素矩形裁剪截图，元素截图用；clip 的 scale 固定 1，输出即 CSS 像素尺寸。 */
+    /**
+     * 按 CSS 像素矩形裁剪截图，clip 的 scale 固定 1。
+     * 注意：页面存在缩放（DPR≠1 或浏览器缩放）时 clip 坐标会整体偏移，且超屏需 captureBeyondViewport 重排；
+     * 元素完整截图请使用 {@code BrowserOperate.screenshotElement} 的视口抓帧拼接实现。
+     */
     public byte[] screenshotRegion(double x, double y, double width, double height) {
         if (width <= 0 || height <= 0) {
             throw new CdpException("截图区域宽高必须大于 0: width=" + width + ", height=" + height);
@@ -853,6 +863,25 @@ public class ChromeBrowser implements AutoCloseable {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /**
+     * 关闭指定标签页。不允许关闭当前正在操作的标签页——那会让会话失去附着目标，
+     * 要关当前页得先 switchToTab 到别的页签。
+     *
+     * @return true 表示确实发出了关闭命令；目标不存在或就是当前页时返回 false
+     */
+    public boolean closeTab(String targetIdToClose) {
+        ensureOpen();
+        if (targetIdToClose == null || targetIdToClose.isBlank()) {
+            throw new IllegalArgumentException("targetId 不能为空");
+        }
+        if (targetIdToClose.equals(targetId)) return false;
+        if (!listTabs().contains(targetIdToClose)) return false;
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("targetId", targetIdToClose);
+        connection.send("Target.closeTarget", params, null, COMMAND_TIMEOUT);
+        return true;
     }
 
     public void activateMain() {

@@ -7,7 +7,7 @@ import com.rfkj.huntingserver.entity.EdgeNode;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
 import com.rfkj.huntingserver.mcpclient.NodeMcpClients;
 import com.rfkj.huntingserver.web.ApiException;
-import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.modern.McpSchema;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
