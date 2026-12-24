@@ -99,6 +99,9 @@ public class SecurityConfig {
                         // 放行 JSON 登录接口、节点启动拉取接口与错误页面；拉取接口自行校验 X-Webhook-Token
                         .requestMatchers(JsonLoginFilter.LOGIN_URL, "/internal/groovy-tools",
                                 "/internal/resume-files", "/files/resumes/**", "/error").permitAll()
+                        // 浏览器产物上传/下载：鉴权暂缓，当前与简历接口一样公开放行。
+                        // 截图与聊天巡检产物含候选人隐私，正式启用前必须收紧这里并给上传接口加节点身份校验。
+                        .requestMatchers("/internal/artifacts", "/files/artifacts/**").permitAll()
                         // 其他所有请求都需要携带有效的 Bearer 令牌
                         .anyRequest().authenticated()
                 )

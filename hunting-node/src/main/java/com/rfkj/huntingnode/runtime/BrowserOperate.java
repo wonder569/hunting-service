@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.rfkj.huntingnode.cdpsdk.CdpException;
 import com.rfkj.huntingnode.cdpsdk.ChromeBrowser;
+import com.rfkj.huntingnode.cdpsdk.DownloadMonitor;
 import groovy.lang.Closure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -157,21 +159,28 @@ public class BrowserOperate {
     private final BrowserSession session;
     private final HumanBehavior human;
     private final AnchorPolicy anchor;
+    /** 产物本地缓存与下载临时目录；截图/下载落盘位置由它决定。 */
+    private final ArtifactStore artifacts;
 
     private volatile boolean active = true;
 
     BrowserOperate(BrowserSession session) {
-        this(session, HumanBehavior.defaults(), AnchorPolicy.defaults());
+        this(session, HumanBehavior.defaults(), AnchorPolicy.defaults(), ArtifactStore.defaults());
     }
 
     BrowserOperate(BrowserSession session, HumanBehavior human) {
-        this(session, human, AnchorPolicy.defaults());
+        this(session, human, AnchorPolicy.defaults(), ArtifactStore.defaults());
     }
 
     BrowserOperate(BrowserSession session, HumanBehavior human, AnchorPolicy anchor) {
+        this(session, human, anchor, ArtifactStore.defaults());
+    }
+
+    BrowserOperate(BrowserSession session, HumanBehavior human, AnchorPolicy anchor, ArtifactStore artifacts) {
         this.session = session;
         this.human = human != null ? human : HumanBehavior.defaults();
         this.anchor = anchor != null ? anchor : AnchorPolicy.defaults();
+        this.artifacts = artifacts != null ? artifacts : ArtifactStore.defaults();
     }
 
     /** 闭包结束后由 BrowserManage 调用，使泄漏到外部的句柄不可再使用。 */
@@ -928,6 +937,26 @@ public class BrowserOperate {
         return value instanceof Number n ? n.doubleValue() : Double.parseDouble(String.valueOf(value));
     }
 
+    /**
+     * 页面当前滚动偏移（CSS 像素），用于把视口坐标换算成文档坐标。
+     * 读不到时按 0 处理：未滚动的页面本来就是 0，截图区域不会因此错位。
+     */
+    private double[] scrollOffsetOf(ChromeBrowser p) {
+        try {
+            Object raw = p.evaluateValue("({x: window.scrollX || 0, y: window.scrollY || 0})");
+            if (raw instanceof Map<?, ?> map) {
+                return new double[]{numOrZero(map.get("x")), numOrZero(map.get("y"))};
+            }
+        } catch (RuntimeException e) {
+            log.debug("读取页面滚动偏移失败，按 0 处理: {}", e.getMessage());
+        }
+        return new double[]{0, 0};
+    }
+
+    private static double numOrZero(Object value) {
+        return value instanceof Number n ? n.doubleValue() : 0;
+    }
+
     /** 点击/悬停落点：元素中心叠加小范围随机偏移，避免永远命中几何中心。 */
     private double[] clickTarget(ChromeBrowser p, String objectId) {
         double[] rect = rectOf(p, objectId);
@@ -1101,6 +1130,66 @@ public class BrowserOperate {
     public String pageSource() {
         String html = page().evaluateString("document.documentElement ? document.documentElement.outerHTML : ''");
         return html == null ? "" : html;
+    }
+
+    // ---------------------------------------------------------------- 产物采集
+
+    /**
+     * 视口截图，返回 PNG 字节。二进制不要直接塞进工具结果——
+     * 交给 {@code artifacts.upload(png, 'image/png', name)} 换成引用后再返回。
+     */
+    public byte[] screenshot() {
+        return page().screenshot();
+    }
+
+    /** 整页截图（含需要滚动才能看到的区域），长页面耗时明显高于视口截图。 */
+    public byte[] screenshotFullPage() {
+        return page().screenshotFullPage();
+    }
+
+    /**
+     * 元素截图：先拟人滚动到元素，再按其 CSS 像素矩形裁剪。
+     * 元素不在 DOM 或超时不可见时抛 {@link BrowserElementNotFoundException}。
+     *
+     * <p>注意：{@code captureBeyondViewport=true} 的 clip 用的是<b>文档坐标</b>，
+     * 而 getBoundingClientRect 给的是视口坐标，必须补上页面滚动偏移。
+     * 元素被祖先容器的 overflow 裁剪时，截图只包含实际绘制出来的部分——
+     * 内层滚动容器里被滚出去的内容不会出现在图里，这种页面要改用整页截图或分段拼接。</p>
+     */
+    public byte[] screenshotElement(String selector, long timeoutSeconds) {
+        ChromeBrowser p = page();
+        return withVisibleElement(selector, timeoutSeconds, objectId -> {
+            scrollIntoViewHuman(p, objectId, timeoutSeconds);
+            double[] rect = rectOf(p, objectId);
+            double[] scroll = scrollOffsetOf(p);
+            return p.screenshotRegion(rect[0] + scroll[0], rect[1] + scroll[1], rect[2], rect[3]);
+        });
+    }
+
+    /**
+     * 点击触发下载并等文件落盘，返回下载文件的绝对路径。
+     * 拿到路径后用 {@code artifacts.uploadFile(path, null, name)} 上传，
+     * 上传完成会顺带清理本次下载临时目录。
+     *
+     * <p>下载目录是本次调用独占的空目录，避免 Chrome 对同名文件追加 " (1)" 导致取错文件。
+     * timeoutSeconds 同时用于等元素可见与等下载完成，两段各自计时。</p>
+     *
+     * @throws BrowserElementNotFoundException 元素不可见
+     * @throws com.rfkj.huntingnode.cdpsdk.CdpException 下载超时、被取消或完成后找不到文件
+     */
+    public String downloadByClick(String selector, long timeoutSeconds) {
+        requireTimeout(timeoutSeconds);
+        ChromeBrowser p = page();
+        Path dir = artifacts.newDownloadDir();
+        try (DownloadMonitor monitor = p.openDownloadMonitor(dir, artifacts.downloadsRoot())) {
+            withVisibleElement(selector, timeoutSeconds, objectId -> {
+                clickObjectId(p, objectId, timeoutSeconds);
+                return null;
+            });
+            DownloadMonitor.Completed completed =
+                    monitor.awaitCompleted(Duration.ofSeconds(timeoutSeconds).toMillis());
+            return completed.path().toString();
+        }
     }
 
     /**

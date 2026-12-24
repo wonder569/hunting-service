@@ -25,9 +25,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <b>顶层只在编译时执行一次</b>，得到的 handler 闭包随工具定义一起缓存；调用时不再重跑顶层，
  * 避免顶层副作用（建目录、发请求、改全局状态）每次调用都重复执行。</p>
  *
- * <p>每次调用仍会新建一个脚本实例作为闭包的 owner，并注入本次的 browserManage/args/context/log，
+ * <p>每次调用仍会新建一个脚本实例作为闭包的 owner，并注入本次的 browserManage/artifacts/args/context/log，
  * 再把缓存的 handler {@code rehydrate} 到该实例上：闭包内按名字取变量时解析到本次调用的 Binding，
- * 因此并发调用之间不会串用参数或会话上下文。注入变量：browserManage、args、context、log。</p>
+ * 因此并发调用之间不会串用参数或会话上下文。注入变量：browserManage、artifacts、args、context、log。</p>
  *
  * <p>类加载器生命周期与工具注册表一致：工具被替换/移除/清空时关闭对应的 GroovyClassLoader，
  * 但会等该工具上正在执行的调用结束再关，避免热更新打断在途调用。编译失败时立即关闭加载器，
@@ -39,12 +39,14 @@ public class GroovyCore {
     private static final Logger log = LoggerFactory.getLogger(GroovyCore.class);
 
     private final BrowserCore browserCore;
+    private final ArtifactManage artifactManage;
 
     /** toolName -> 已编译工具 */
     private final ConcurrentHashMap<String, CompiledTool> tools = new ConcurrentHashMap<>();
 
-    public GroovyCore(BrowserCore browserCore) {
+    public GroovyCore(BrowserCore browserCore, ArtifactManage artifactManage) {
         this.browserCore = browserCore;
+        this.artifactManage = artifactManage;
     }
 
     /**
@@ -190,6 +192,7 @@ public class GroovyCore {
     private Binding newBinding(Map<String, Object> args, Map<String, Object> context) {
         Binding binding = new Binding();
         binding.setVariable("browserManage", new BrowserManage(browserCore));
+        binding.setVariable("artifacts", artifactManage);
         binding.setVariable("args", args);
         binding.setVariable("context", context);
         binding.setVariable("log", log);

@@ -50,13 +50,22 @@ public class GroovyToolCallback implements ToolCallback {
 
     @Override
     public String call(String toolInput, ToolContext toolContext) {
+        return toJson(callRaw(toolInput, toolContext));
+    }
+
+    /**
+     * 执行脚本并返回原始结果对象（不做 JSON 字符串化）。
+     *
+     * <p>MCP 出口需要它：ToolCallback 的 String 通道装不下 {@code resource_link} 等非文本内容，
+     * 产物必须由 {@link GroovyToolResults} 按原始 Map 结构拆成"业务 JSON + 资源引用"混合内容。</p>
+     */
+    public Object callRaw(String toolInput, ToolContext toolContext) {
         Map<String, Object> args = parseArgs(toolInput);
         Map<String, Object> context = new HashMap<>();
         if (toolContext != null && toolContext.getContext() != null) {
             context.putAll(toolContext.getContext());
         }
-        Object result = groovyCore.invoke(toolName, args, context);
-        return toJson(result);
+        return groovyCore.invoke(toolName, args, context);
     }
 
     private Map<String, Object> parseArgs(String toolInput) {
@@ -70,12 +79,6 @@ public class GroovyToolCallback implements ToolCallback {
     }
 
     private String toJson(Object result) {
-        if (result == null) return "null";
-        if (result instanceof String s) return s;
-        try {
-            return MAPPER.writeValueAsString(result);
-        } catch (Exception e) {
-            throw new IllegalStateException("序列化工具返回结果失败: " + toolName, e);
-        }
+        return GroovyToolResults.toJson(result, toolName);
     }
 }

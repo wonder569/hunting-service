@@ -70,6 +70,14 @@ public class BrowserCore {
         return anchorPolicy != null ? anchorPolicy : AnchorPolicy.defaults();
     }
 
+    /** 产物本地缓存与下载目录（Spring 注入；单测直接 new 时退回默认值） */
+    @Autowired(required = false)
+    private ArtifactStore artifactStore;
+
+    public ArtifactStore artifactStore() {
+        return artifactStore != null ? artifactStore : ArtifactStore.defaults();
+    }
+
     private volatile String resolvedChromeBinary;
 
     private final ConcurrentHashMap<String, BrowserSession> sessions = new ConcurrentHashMap<>();

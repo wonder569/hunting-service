@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -592,6 +593,82 @@ public class ChromeBrowser implements AutoCloseable {
         } catch (Exception e) {
             return "\"\"";
         }
+    }
+
+    // ---------------------------------------------------------------- artifacts
+
+    /** 视口截图（PNG 字节）。产物不进 JSON，由上层上传后以引用返回。 */
+    public byte[] screenshot() {
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("format", "png");
+        return captureScreenshot(params);
+    }
+
+    /**
+     * 整页截图：按 CSS 内容尺寸裁剪并允许超出视口捕获。
+     * 优先用 cssContentSize（CSS 像素），旧版协议退回 contentSize。
+     */
+    public byte[] screenshotFullPage() {
+        JsonNode metrics = sendPage("Page.getLayoutMetrics", MAPPER.createObjectNode());
+        JsonNode size = metrics.path("cssContentSize");
+        if (size.isMissingNode() || size.isNull()) {
+            size = metrics.path("contentSize");
+        }
+        double width = size.path("width").asDouble(0);
+        double height = size.path("height").asDouble(0);
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("format", "png");
+        params.put("captureBeyondViewport", true);
+        if (width > 0 && height > 0) {
+            params.set("clip", screenshotClip(0, 0, width, height));
+        }
+        return captureScreenshot(params);
+    }
+
+    /** 按 CSS 像素矩形裁剪截图，元素截图用；clip 的 scale 固定 1，输出即 CSS 像素尺寸。 */
+    public byte[] screenshotRegion(double x, double y, double width, double height) {
+        if (width <= 0 || height <= 0) {
+            throw new CdpException("截图区域宽高必须大于 0: width=" + width + ", height=" + height);
+        }
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("format", "png");
+        params.put("captureBeyondViewport", true);
+        params.set("clip", screenshotClip(x, y, width, height));
+        return captureScreenshot(params);
+    }
+
+    private ObjectNode screenshotClip(double x, double y, double width, double height) {
+        ObjectNode clip = MAPPER.createObjectNode();
+        clip.put("x", x);
+        clip.put("y", y);
+        clip.put("width", width);
+        clip.put("height", height);
+        clip.put("scale", 1);
+        return clip;
+    }
+
+    private byte[] captureScreenshot(ObjectNode params) {
+        ensureOpen();
+        // 长页面整页截图可能超过默认 30s 命令超时，单独放宽
+        JsonNode result = sendPage("Page.captureScreenshot", params, Duration.ofSeconds(60));
+        String data = result.path("data").asText("");
+        if (data.isEmpty()) {
+            throw new CdpException("截图失败：Page.captureScreenshot 未返回 data");
+        }
+        try {
+            return Base64.getDecoder().decode(data);
+        } catch (IllegalArgumentException e) {
+            throw new CdpException("截图 base64 解码失败", e);
+        }
+    }
+
+    /**
+     * 打开一次下载监测：下载目录指到本次调用独占的空目录，返回的 monitor 用完必须 close，
+     * close 会把目录指回 baseDirectory 而不是 Chrome 默认行为（默认会弹"另存为"卡死自动化）。
+     */
+    public DownloadMonitor openDownloadMonitor(Path directory, Path baseDirectory) {
+        ensureOpen();
+        return new DownloadMonitor(this, directory, baseDirectory);
     }
 
     // ---------------------------------------------------------------- input

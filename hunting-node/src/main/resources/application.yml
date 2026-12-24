@@ -14,6 +14,10 @@ spring:
       server:
         protocol: STATELESS
         # The node owns /mcp to preserve HTTP header routing and business-session ownership.
+        capabilities:
+          # 产物兜底取件依赖 resources/read，显式声明资源能力（默认即为 true）。
+          # STATELESS 下 resources/list 与 resources/read 都是普通请求响应，但没有 subscribe/listChanged 通知。
+          resource: ${NODE_MCP_RESOURCE_CAPABILITY:true}
 
 app:
   browser:
@@ -104,3 +108,17 @@ hunting:
     poll:
       enabled: ${GROOVY_TOOLS_POLL_ENABLED:true}
       interval-ms: ${GROOVY_TOOLS_POLL_INTERVAL_MS:30000}
+  # 浏览器产物（截图、下载文件等）：先内容寻址落本地，再上传服务端换取持久 HTTP 地址。
+  # 工具结果里只放引用，绝不内联 base64——任务结果入库有字符截断，二进制一旦被截断不可恢复。
+  artifacts:
+    # 本地缓存根目录，下载临时目录在其下的 downloads/
+    local-dir: ${NODE_ARTIFACT_LOCAL_DIR:${user.home}/.hunting/artifacts}
+    # 单个产物大小上限（MB），落盘与 resources/read 都受此限制
+    max-size-mb: ${NODE_ARTIFACT_MAX_SIZE_MB:30}
+    upload:
+      # 关闭后产物只保留本地引用（hunting-artifact:///...），已落库的引用会随节点清理失效
+      enabled: ${NODE_ARTIFACT_UPLOAD_ENABLED:true}
+      url: ${NODE_ARTIFACT_UPLOAD_URL:http://127.0.0.1:18080/internal/artifacts}
+      connect-timeout-ms: ${NODE_ARTIFACT_UPLOAD_CONNECT_TIMEOUT_MS:3000}
+      read-timeout-ms: ${NODE_ARTIFACT_UPLOAD_READ_TIMEOUT_MS:20000}
+      # 鉴权暂缓：上传接口当前公开放行，正式启用前需补节点身份校验

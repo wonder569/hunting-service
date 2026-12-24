@@ -40,7 +40,8 @@ public class BrowserManage {
             throw new IllegalArgumentException("action 不能为空");
         }
         return browserCore.withSession(handleKey, session -> {
-            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior(), browserCore.anchorPolicy());
+            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior(),
+                    browserCore.anchorPolicy(), browserCore.artifactStore());
             try {
                 return action.call(operate);
             } finally {
@@ -70,7 +71,8 @@ public class BrowserManage {
             throw new IllegalArgumentException("handleKey 不能为空");
         }
         return browserCore.withSession(handleKey, session -> {
-            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior(), browserCore.anchorPolicy());
+            BrowserOperate operate = new BrowserOperate(session, browserCore.humanBehavior(),
+                    browserCore.anchorPolicy(), browserCore.artifactStore());
             try {
                 return operate.open(url);
             } finally {

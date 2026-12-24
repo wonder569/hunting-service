@@ -65,6 +65,14 @@ app:
     resume-dir: ${RESUME_STORAGE_DIR:${user.home}/.hunting-server/resumes}
     public-base-url: ${PUBLIC_BASE_URL:}
     max-file-size-mb: ${RESUME_MAX_FILE_SIZE_MB:20}
+    # 浏览器产物（截图/DOM 转图片/下载文件）保存目录，与简历分开存放
+    artifact-dir: ${ARTIFACT_STORAGE_DIR:${user.home}/.hunting-server/artifacts}
+    artifact-max-file-size-mb: ${ARTIFACT_MAX_FILE_SIZE_MB:30}
+    # 放行的产物扩展名；svg/html 刻意不在内——inline 同源返回会成为存储型 XSS 载体
+    artifact-allowed-extensions: ${ARTIFACT_ALLOWED_EXTENSIONS:png,jpg,jpeg,webp,gif,bmp,pdf,doc,docx,xls,xlsx,txt,csv,json,zip,mp4,webm,mp3}
+    # 产物保留天数，0 表示不清理。内容寻址存储没有引用计数，清理会让旧任务结果里的链接失效，故默认关闭
+    artifact-retention-days: ${ARTIFACT_RETENTION_DAYS:0}
+    artifact-purge-interval-ms: ${ARTIFACT_PURGE_INTERVAL_MS:3600000}
   hunting-platform-url: "http://127.0.0.1:8088"
   hunting-platform-token: "hunting-platform-token-12345678"
   scheduler:
