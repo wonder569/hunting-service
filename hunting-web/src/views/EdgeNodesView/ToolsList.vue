@@ -66,6 +66,7 @@
           <el-button type="primary" @click="handleScriptQuery">查询</el-button>
           <el-button @click="handleScriptReset">重置</el-button>
           <el-button type="primary" plain @click="openCreate">新建工具脚本</el-button>
+          <el-button type="success" plain @click="openAiGenerate">AI 生成脚本</el-button>
         </div>
         <el-table v-loading="scriptsLoading" :data="scripts" border stripe style="width: 100%">
           <el-table-column prop="title" label="脚本标题" min-width="180" />
@@ -127,6 +128,75 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="aiDialogVisible" title="AI 生成工具脚本" width="860px" top="4vh" destroy-on-close>
+      <div v-loading="aiLoading" class="ai-dialog-body">
+        <div class="muted script-hint">
+          描述目标站点与要抓取/操作的内容，AI 会自动生成 Groovy 工具脚本（含 name/description/inputSchema/handler），
+          生成后先落库为「停用」状态，审阅无误再启用。
+        </div>
+        <el-form label-position="top" size="small">
+          <el-form-item label="需求描述 *">
+            <el-input
+              v-model="aiForm.requirement"
+              type="textarea"
+              :rows="5"
+              placeholder="例如：打开 BOSS 直聘，搜索「Java 开发」关键词，抓取职位列表的标题、公司、薪资、链接"
+            />
+          </el-form-item>
+          <el-form-item label="脚本标题（可选，AI 自动命名时留空）">
+            <el-input v-model="aiForm.title" placeholder="留空由 AI 命名" />
+          </el-form-item>
+          <el-form-item label="描述（可选）">
+            <el-input v-model="aiForm.description" placeholder="脚本用途说明" />
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="aiAutoProbe">生成前自动探测节点 DOM（需选择账号）</el-checkbox>
+          </el-form-item>
+          <template v-if="aiAutoProbe">
+            <el-form-item label="探活账号 *">
+              <el-select
+                v-model="aiProbeAccountId"
+                filterable
+                clearable
+                placeholder="选择账号（用于打开浏览器会话）"
+                :loading="accountsLoading"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="acc in accounts"
+                  :key="acc.id"
+                  :label="`${acc.accountNumber}${acc.accountDesc ? ' · ' + acc.accountDesc : ''}`"
+                  :value="acc.id"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="探针动作">
+              <el-select v-model="aiProbeAction" style="width: 100%">
+                <el-option label="snapshot · 精简 DOM 树" value="snapshot" />
+                <el-option label="query · 按选择器查询" value="query" />
+                <el-option label="inspect · 坐标命中测试" value="inspect" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="aiProbeAction === 'query'" label="CSS 选择器">
+              <el-input v-model="aiProbeSelector" placeholder="例如：.job-card" />
+            </el-form-item>
+          </template>
+        </el-form>
+        <el-alert
+          v-if="aiError"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="aiError"
+          style="margin-top: 8px"
+        />
+      </div>
+      <template #footer>
+        <el-button @click="aiDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="aiLoading" @click="runAiGenerate">开始生成</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -149,6 +219,8 @@ import {
   type GroovyScriptForm,
   type GroovyScriptListItem,
 } from '@/services/groovyScripts'
+import { probeAndGenerate, generateScript, type AiProbeAndGenerateForm } from '@/services/ai'
+import { queryAccountPage, type Account } from '@/services/accounts'
 
 const props = defineProps<{ nodeInfo: Partial<EdgeNode> }>()
 
@@ -177,6 +249,22 @@ const formRef = ref()
 const formData = ref<GroovyScriptForm>(emptyForm())
 const scriptContent = ref('')
 const dialogTitle = computed(() => (editingId.value === null ? '新建工具脚本' : '编辑工具脚本'))
+
+const aiDialogVisible = ref(false)
+const aiLoading = ref(false)
+const aiError = ref('')
+const aiForm = reactive<AiProbeAndGenerateForm>({
+  requirement: '',
+  title: '',
+  description: '',
+  action: 'snapshot',
+})
+const aiAutoProbe = ref(false)
+const aiProbeAccountId = ref<number | undefined>(undefined)
+const aiProbeAction = ref<'snapshot' | 'query' | 'inspect'>('snapshot')
+const aiProbeSelector = ref('')
+const accounts = ref<Account[]>([])
+const accountsLoading = ref(false)
 
 const formItems: FormItem[] = [
   { prop: 'title', label: '脚本标题', type: 'input', required: true, placeholder: '例如：BOSS 关键词搜索' },
@@ -390,6 +478,94 @@ async function removeScript(row: GroovyScriptListItem) {
   }
 }
 
+function openAiGenerate() {
+  aiForm.requirement = ''
+  aiForm.title = ''
+  aiForm.description = ''
+  aiAutoProbe.value = false
+  aiProbeAccountId.value = undefined
+  aiProbeAction.value = 'snapshot'
+  aiProbeSelector.value = ''
+  aiError.value = ''
+  aiDialogVisible.value = true
+  if (accounts.value.length === 0) void loadAccounts()
+}
+
+async function loadAccounts() {
+  accountsLoading.value = true
+  try {
+    const res = await queryAccountPage({ pageSize: 200 })
+    accounts.value = res.data.items
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '账号列表加载失败'))
+  } finally {
+    accountsLoading.value = false
+  }
+}
+
+async function runAiGenerate() {
+  if (!aiForm.requirement.trim()) {
+    ElMessage.warning('请填写需求描述')
+    return
+  }
+  if (aiAutoProbe.value && aiProbeAccountId.value === undefined) {
+    ElMessage.warning('已勾选自动探测，请选择探活账号')
+    return
+  }
+  if (aiAutoProbe.value && nodeId.value === undefined) {
+    ElMessage.warning('当前未选择节点，无法自动探测')
+    return
+  }
+
+  const payload: AiProbeAndGenerateForm = {
+    requirement: aiForm.requirement.trim(),
+    title: (aiForm.title ?? '').trim() || undefined,
+    description: (aiForm.description ?? '').trim() || undefined,
+  }
+  if (aiAutoProbe.value) {
+    payload.nodeId = nodeId.value!
+    payload.accountId = aiProbeAccountId.value
+    payload.action = aiProbeAction.value
+    if (aiProbeAction.value === 'query' && aiProbeSelector.value.trim()) {
+      payload.selector = aiProbeSelector.value.trim()
+    }
+  }
+
+  aiLoading.value = true
+  aiError.value = ''
+  try {
+    let result
+    if (aiAutoProbe.value) {
+      result = await probeAndGenerate(payload)
+    } else {
+      result = await generateScript(payload)
+    }
+    const data = result.data
+    aiDialogVisible.value = false
+    await loadScripts(scriptPageData.pageIndex)
+    try {
+      await ElMessageBox.confirm(
+        `AI 已生成脚本「${data.title}」并落库（停用状态）。是否打开编辑器查看/调整？`,
+        '生成完成',
+        { confirmButtonText: '查看脚本', cancelButtonText: '稍后处理', type: 'success' },
+      )
+      const listItem: GroovyScriptListItem = {
+        id: data.id,
+        title: data.title,
+        description: data.description,
+        activated: data.activated ?? 'N',
+      }
+      await openEdit(listItem)
+    } catch {
+      // 用户选择「稍后处理」
+    }
+  } catch (error) {
+    aiError.value = getApiErrorMessage(error, 'AI 生成失败')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
 async function syncScriptsToNode() {
   if (nodeId.value === undefined) return
   syncing.value = true
@@ -527,5 +703,14 @@ function formatTime(value?: string) {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+.ai-dialog-body :deep(.el-form-item) {
+  margin-bottom: 12px;
+}
+
+.ai-dialog-body :deep(.el-form-item__label) {
+  line-height: 1.4;
+  margin-bottom: 4px;
 }
 </style>

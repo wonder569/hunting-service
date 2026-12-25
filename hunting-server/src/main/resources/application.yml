@@ -60,6 +60,9 @@ spring:
             isClustered: false
 
 app:
+  ai-base-url: http://10.81.21.109:8317/v1
+  ai-env-name: DASHSCOPE_API_KEY
+  ai-model-name: gpt-6.1-sol
   storage:
     # 节点上传的简历文件保存目录与对外访问地址前缀（留空则按请求 Host 生成）
     resume-dir: ${RESUME_STORAGE_DIR:${user.home}/.hunting-server/resumes}
