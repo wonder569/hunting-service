@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { hasUsableToken } from '@/auth/session'
+import { getAccessToken, hasUsableToken } from '@/auth/session'
 import { validateSession } from '@/services/auth'
 
 
@@ -62,7 +62,7 @@ export const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
-    const hasToken = hasUsableToken()
+    const hasToken = Boolean(getAccessToken())
     if (to.meta.requiresAuth && !hasToken) {
         return { name: 'login', query: { redirect: to.fullPath } }
     }

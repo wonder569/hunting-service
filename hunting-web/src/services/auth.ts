@@ -1,6 +1,7 @@
-import request from '@/utils/request'
+import request, { refreshAccessToken } from '@/utils/request'
 import {
   getAccessToken,
+  hasUsableToken,
   isValidatedSession,
   markSessionValidated,
   setSession,
@@ -27,6 +28,9 @@ export async function login(username: string, password: string) {
 }
 
 export async function validateSession() {
+  if (getAccessToken() && !hasUsableToken()) {
+    await refreshAccessToken()
+  }
   const token = getAccessToken()
   if (!token) {
     throw new Error('未登录')

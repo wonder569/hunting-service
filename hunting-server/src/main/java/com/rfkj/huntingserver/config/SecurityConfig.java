@@ -5,6 +5,10 @@ import com.rfkj.huntingserver.security.JsonLoginFilter;
 import com.rfkj.huntingserver.security.JwtAuthenticationFilter;
 import com.rfkj.huntingserver.security.JwtProperties;
 import com.rfkj.huntingserver.security.JwtTokenService;
+import com.rfkj.huntingserver.security.RefreshTokenCookie;
+import com.rfkj.huntingserver.security.RefreshTokenProperties;
+import com.rfkj.huntingserver.security.RefreshTokenRequestFilter;
+import com.rfkj.huntingserver.security.RefreshTokenService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -48,7 +52,7 @@ import java.util.Map;
  */
 @Configuration
 @EnableWebSecurity
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, RefreshTokenProperties.class})
 public class SecurityConfig {
 
     @Bean
@@ -81,14 +85,19 @@ public class SecurityConfig {
                                                    AuthenticationManager authenticationManager,
                                                    UserDetailsService userDetailsService,
                                                    JwtTokenService jwtTokenService,
-                                                   JsonMapper jsonMapper) throws Exception {
-        JsonLoginFilter jsonLoginFilter = jsonLoginFilter(authenticationManager, jwtTokenService, jsonMapper);
+                                                   JsonMapper jsonMapper,
+                                                   RefreshTokenService refreshTokenService,
+                                                   RefreshTokenCookie refreshTokenCookie) throws Exception {
+        JsonLoginFilter jsonLoginFilter = jsonLoginFilter(authenticationManager, jwtTokenService, jsonMapper,
+                refreshTokenService, refreshTokenCookie);
         JwtAuthenticationFilter jwtAuthenticationFilter =
                 new JwtAuthenticationFilter(jwtTokenService, userDetailsService);
 
         http
-                // 纯 JSON API：不使用表单登录与 CSRF，也不创建服务端会话
+                // Cookie 接口由 RefreshTokenRequestFilter 检查 AJAX/Fetch Metadata；不开放 credential CORS。
                 .csrf(AbstractHttpConfigurer::disable)
+                .cors(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 // 未认证：返回 401 JSON
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(authenticationEntryPoint))
@@ -102,10 +111,12 @@ public class SecurityConfig {
                         // 浏览器产物上传/下载：鉴权暂缓，当前与简历接口一样公开放行。
                         // 截图与聊天巡检产物含候选人隐私，正式启用前必须收紧这里并给上传接口加节点身份校验。
                         .requestMatchers("/internal/artifacts", "/files/artifacts/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/refresh", "/api/auth/logout").permitAll()
                         // 其他所有请求都需要携带有效的 Bearer 令牌
                         .anyRequest().authenticated()
                 )
                 // 先解析 Bearer 令牌，再处理 JSON 登录
+                .addFilterBefore(new RefreshTokenRequestFilter(), UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jsonLoginFilter, UsernamePasswordAuthenticationFilter.class);
 
@@ -117,11 +128,15 @@ public class SecurityConfig {
      */
     private static JsonLoginFilter jsonLoginFilter(AuthenticationManager authenticationManager,
                                                    JwtTokenService jwtTokenService,
-                                                   JsonMapper jsonMapper) {
+                                                   JsonMapper jsonMapper,
+                                                   RefreshTokenService refreshTokenService,
+                                                   RefreshTokenCookie refreshTokenCookie) {
         JsonLoginFilter filter = new JsonLoginFilter(jsonMapper);
         filter.setAuthenticationManager(authenticationManager);
-        filter.setAuthenticationSuccessHandler((request, response, authentication) ->
-                writeLoginSuccess(jsonMapper, response, jwtTokenService, authentication));
+        filter.setAuthenticationSuccessHandler((request, response, authentication) -> {
+            refreshTokenCookie.write(response, refreshTokenService.issue(authentication.getName()));
+            writeLoginSuccess(jsonMapper, response, jwtTokenService, authentication);
+        });
         filter.setAuthenticationFailureHandler((request, response, exception) ->
                 writeLoginFailure(jsonMapper, response, exception));
         filter.afterPropertiesSet();

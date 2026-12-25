@@ -7,13 +7,9 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.Getter;
-import lombok.Setter;
 
 @Entity
 @Table(name = "t_account")
-@Getter
-@Setter
 public class Account {
     // ID
     @Id
@@ -37,5 +33,69 @@ public class Account {
     private Integer relateEdgeNode;
 
     public Account() {
+    }
+
+    public Integer getId() {
+        return id;
+    }
+
+    public void setId(Integer id) {
+        this.id = id;
+    }
+
+    public String getAccountNumber() {
+        return accountNumber;
+    }
+
+    public void setAccountNumber(String accountNumber) {
+        this.accountNumber = accountNumber;
+    }
+
+    public String getAccountPassword() {
+        return accountPassword;
+    }
+
+    public void setAccountPassword(String accountPassword) {
+        this.accountPassword = accountPassword;
+    }
+
+    public String getAccountUsername() {
+        return accountUsername;
+    }
+
+    public void setAccountUsername(String accountUsername) {
+        this.accountUsername = accountUsername;
+    }
+
+    public String getAccountDesc() {
+        return accountDesc;
+    }
+
+    public void setAccountDesc(String accountDesc) {
+        this.accountDesc = accountDesc;
+    }
+
+    public Integer getChatProps() {
+        return chatProps;
+    }
+
+    public void setChatProps(Integer chatProps) {
+        this.chatProps = chatProps;
+    }
+
+    public Integer getRelateChannel() {
+        return relateChannel;
+    }
+
+    public void setRelateChannel(Integer relateChannel) {
+        this.relateChannel = relateChannel;
+    }
+
+    public Integer getRelateEdgeNode() {
+        return relateEdgeNode;
+    }
+
+    public void setRelateEdgeNode(Integer relateEdgeNode) {
+        this.relateEdgeNode = relateEdgeNode;
     }
 }

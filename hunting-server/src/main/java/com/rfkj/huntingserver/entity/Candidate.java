@@ -5,13 +5,9 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.Getter;
-import lombok.Setter;
 
 @Entity
 @Table(name = "t_candidate")
-@Getter
-@Setter
 public class Candidate {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -40,5 +36,101 @@ public class Candidate {
     private Boolean candidateIsUploaded;
 
     public Candidate() {
+    }
+
+    public Integer getId() {
+        return id;
+    }
+
+    public void setId(Integer id) {
+        this.id = id;
+    }
+
+    public String getUniqueKey() {
+        return uniqueKey;
+    }
+
+    public void setUniqueKey(String uniqueKey) {
+        this.uniqueKey = uniqueKey;
+    }
+
+    public String getCandidateSource() {
+        return candidateSource;
+    }
+
+    public void setCandidateSource(String candidateSource) {
+        this.candidateSource = candidateSource;
+    }
+
+    public String getCandidateName() {
+        return candidateName;
+    }
+
+    public void setCandidateName(String candidateName) {
+        this.candidateName = candidateName;
+    }
+
+    public String getCandidateJob() {
+        return candidateJob;
+    }
+
+    public void setCandidateJob(String candidateJob) {
+        this.candidateJob = candidateJob;
+    }
+
+    public String getCandidateDescription() {
+        return candidateDescription;
+    }
+
+    public void setCandidateDescription(String candidateDescription) {
+        this.candidateDescription = candidateDescription;
+    }
+
+    public String getCandidateResume() {
+        return candidateResume;
+    }
+
+    public void setCandidateResume(String candidateResume) {
+        this.candidateResume = candidateResume;
+    }
+
+    public String getCandidateOnlineLink() {
+        return candidateOnlineLink;
+    }
+
+    public void setCandidateOnlineLink(String candidateOnlineLink) {
+        this.candidateOnlineLink = candidateOnlineLink;
+    }
+
+    public String getCandidateContact() {
+        return candidateContact;
+    }
+
+    public void setCandidateContact(String candidateContact) {
+        this.candidateContact = candidateContact;
+    }
+
+    public String getCandidateChatStatus() {
+        return candidateChatStatus;
+    }
+
+    public void setCandidateChatStatus(String candidateChatStatus) {
+        this.candidateChatStatus = candidateChatStatus;
+    }
+
+    public String getCandidateLastChatTime() {
+        return candidateLastChatTime;
+    }
+
+    public void setCandidateLastChatTime(String candidateLastChatTime) {
+        this.candidateLastChatTime = candidateLastChatTime;
+    }
+
+    public Boolean getCandidateIsUploaded() {
+        return candidateIsUploaded;
+    }
+
+    public void setCandidateIsUploaded(Boolean candidateIsUploaded) {
+        this.candidateIsUploaded = candidateIsUploaded;
     }
 }

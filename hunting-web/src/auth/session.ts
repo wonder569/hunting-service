@@ -6,12 +6,18 @@ const USERNAME_KEY = 'hunting.username'
 export const currentUsername = ref(localStorage.getItem(USERNAME_KEY) || '')
 const accessToken = ref(localStorage.getItem(TOKEN_KEY))
 let validatedToken: string | null = null
+let sessionVersion = 0
+
+export function getSessionVersion() {
+  return sessionVersion
+}
 
 export function getAccessToken() {
   return accessToken.value
 }
 
 export function setSession(token: string, username: string) {
+  sessionVersion += 1
   accessToken.value = token
   currentUsername.value = username
   localStorage.setItem(TOKEN_KEY, token)
@@ -20,6 +26,7 @@ export function setSession(token: string, username: string) {
 }
 
 export function clearSession() {
+  sessionVersion += 1
   accessToken.value = null
   currentUsername.value = ''
   localStorage.removeItem(TOKEN_KEY)
@@ -36,7 +43,6 @@ export function hasUsableToken() {
   try {
     const payloadPart = token.split('.')[1]
     if (!payloadPart) {
-      clearSession()
       return false
     }
 
@@ -51,12 +57,10 @@ export function hasUsableToken() {
       || typeof payload.exp !== 'number'
       || payload.exp <= Date.now() / 1000
     ) {
-      clearSession()
       return false
     }
     return true
   } catch {
-    clearSession()
     return false
   }
 }

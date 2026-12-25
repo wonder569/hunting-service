@@ -126,6 +126,9 @@ app:
     access-key: ${ROCKETMQ_ACCESS_KEY:}
     secret-key: ${ROCKETMQ_SECRET_KEY:}
   security:
+    refresh-token:
+      expiration-seconds: ${REFRESH_TOKEN_EXPIRATION_SECONDS:2592000}
+      secure: ${REFRESH_TOKEN_COOKIE_SECURE:false}
     jwt:
       secret: ${JWT_SECRET:1093HJXHJYSYFUIEUHGGIRGHJSJKHDLKASJDLklAKLSHDHKGETKASDYUOIYEGBLJLSJDGHJ02989739643724578612368}
       expiration-seconds: ${JWT_EXPIRATION_SECONDS:3600}

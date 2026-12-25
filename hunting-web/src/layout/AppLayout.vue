@@ -108,8 +108,9 @@ import {
   User,
   Wallet,
 } from '@element-plus/icons-vue'
-import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
-import { currentUsername, clearSession } from '@/auth/session'
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage } from 'element-plus'
+import { currentUsername } from '@/auth/session'
+import { logoutSession } from '@/utils/request'
 
 const route = useRoute()
 const router = useRouter()
@@ -147,10 +148,14 @@ function closeMobileMenu() {
   }
 }
 
-function handleProfileCommand(command: string) {
+async function handleProfileCommand(command: string) {
   if (command === 'logout') {
-    clearSession()
-    void router.replace({ name: 'login' })
+    try {
+      await logoutSession()
+      await router.replace({ name: 'login' })
+    } catch {
+      ElMessage.error('退出登录失败，请检查网络后重试')
+    }
   }
 }
 
