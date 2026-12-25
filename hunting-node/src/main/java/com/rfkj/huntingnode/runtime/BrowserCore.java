@@ -200,6 +200,12 @@ public class BrowserCore {
     }
 
 
+    private static final ThreadLocal<Integer> OPERATION_DEPTH = new ThreadLocal<>();
+
+    static boolean inOperationScope() {
+        return OPERATION_DEPTH.get() != null;
+    }
+
     public <T> T withSession(String sessionId, Function<BrowserSession, T> action) {
         ReentrantLock lock = lockOf(sessionId);
         try {
@@ -216,7 +222,14 @@ public class BrowserCore {
                 throw new IllegalStateException("session closed: " + sessionId);
             }
             session.touch();
-            return action.apply(session);
+            Integer previousDepth = OPERATION_DEPTH.get();
+            OPERATION_DEPTH.set(previousDepth == null ? 1 : previousDepth + 1);
+            try {
+                return action.apply(session);
+            } finally {
+                if (previousDepth == null) OPERATION_DEPTH.remove();
+                else OPERATION_DEPTH.set(previousDepth);
+            }
         } finally {
             lock.unlock();
         }

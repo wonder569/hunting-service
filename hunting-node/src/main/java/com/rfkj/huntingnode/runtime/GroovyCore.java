@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <b>顶层只在编译时执行一次</b>，得到的 handler 闭包随工具定义一起缓存；调用时不再重跑顶层，
  * 避免顶层副作用（建目录、发请求、改全局状态）每次调用都重复执行。</p>
  *
- * <p>每次调用仍会新建一个脚本实例作为闭包的 owner，并注入本次的 browserManage/artifacts/args/context/log，
+ * <p>每次调用仍会新建一个脚本实例作为闭包的 owner，并注入本次的 browserManage/artifacts/tools/args/context/log，
  * 再把缓存的 handler {@code rehydrate} 到该实例上：闭包内按名字取变量时解析到本次调用的 Binding，
  * 因此并发调用之间不会串用参数或会话上下文。注入变量：browserManage、artifacts、args、context、log。</p>
  *
@@ -194,6 +194,7 @@ public class GroovyCore {
         binding.setVariable("artifacts", artifactManage);
         binding.setVariable("args", args);
         binding.setVariable("context", context);
+        binding.setVariable("tools", context.get("tools"));
         binding.setVariable("log", log);
         return binding;
     }

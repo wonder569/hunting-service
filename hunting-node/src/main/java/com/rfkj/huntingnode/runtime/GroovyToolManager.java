@@ -51,6 +51,7 @@ public class GroovyToolManager {
 
     private final GroovyCore groovyCore;
     private final InMemorySyncToolRepository toolRepository;
+    private final GroovyToolDispatcher toolDispatcher;
     private final ObjectMapper mapper = new ObjectMapper();
     /** 轮询共用一个 HttpClient，避免每 30 秒新建连接池与选择器线程；配置注入完成后再构建。 */
     private HttpClient httpClient;
@@ -81,6 +82,7 @@ public class GroovyToolManager {
     public GroovyToolManager(GroovyCore groovyCore, InMemorySyncToolRepository toolRepository) {
         this.groovyCore = groovyCore;
         this.toolRepository = toolRepository;
+        this.toolDispatcher = new GroovyToolDispatcher(toolRepository);
     }
 
     @PostConstruct
@@ -236,7 +238,7 @@ public class GroovyToolManager {
     private McpSchema.CallToolResult invokeTool(GroovyCore.CompiledTool compiled, McpRequestContext ctx,
                                                 McpSchema.CallToolRequest request) {
         String toolName = compiled.name;
-        try {
+        try (var tools = toolDispatcher.open(toolName, ctx)) {
             com.rfkj.huntingnode.tasks.execution.TaskExecution task =
                     com.rfkj.huntingnode.tasks.execution.TaskExecution.current();
             if (task != null) {
@@ -250,7 +252,10 @@ public class GroovyToolManager {
             if (task != null) {
                 context.put("task", task);
             }
-            return GroovyToolResults.toCallToolResult(groovyCore.invoke(compiled, arguments, context), toolName);
+            context.put("tools", tools);
+            Object result = groovyCore.invoke(compiled, arguments, context);
+            if (task != null) task.checkCancelled();
+            return GroovyToolResults.toCallToolResult(result, toolName);
         } catch (io.modelcontextprotocol.modern.McpException | java.util.concurrent.CancellationException e) {
             throw e;
         } catch (Exception e) {

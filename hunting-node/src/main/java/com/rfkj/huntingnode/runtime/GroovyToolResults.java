@@ -52,6 +52,7 @@ final class GroovyToolResults {
      * 没有产物时退化为单条 TextContent，与改造前完全一致。
      */
     static McpSchema.CallToolResult toCallToolResult(Object rawResult, String toolName) {
+        if (rawResult instanceof McpSchema.CallToolResult result) return result;
         List<McpSchema.Content> content = new ArrayList<>();
         Object business = rawResult;
         List<Map<String, Object>> artifacts = extractArtifacts(rawResult);
