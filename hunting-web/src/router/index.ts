@@ -11,6 +11,12 @@ const routes = [
         component: () => import('@/views/LoginView.vue'),
     },
     {
+        path: '/edge-nodes/:nodeId/inspector',
+        name: 'mcp-inspector',
+        meta: { title: 'MCP Inspector', requiresAuth: true },
+        component: () => import('@/views/EdgeNodesView/McpInspectorPage.vue'),
+    },
+    {
         path: '/',
         meta: { title: '管理控制台', requiresAuth: true },
         component: () => import('@/layout/AppLayout.vue'),

@@ -1,47 +1,46 @@
 <template>
   <section class="inspector" aria-label="MCP Inspector 调试台">
-    <div class="inspector-heading">
-      <div><strong>MCP Inspector</strong><p>内置 MODERN 调试台 · 无 initialize 握手 · 非官方 Inspector 嵌入</p></div>
-      <el-tag effect="plain">SEP-2663 Tasks</el-tag>
-    </div>
-    <el-alert type="warning" :closable="false" show-icon title="调试请求会在当前节点真实执行，工具调用可能产生外部副作用；失败时不会自动重试。" />
-    <div class="quick-actions">
-      <el-button :disabled="busy" @click="prepare('server/discover')">发现能力</el-button>
-      <el-button :disabled="busy" @click="prepare('tools/list')">列出工具</el-button>
-      <el-button :disabled="busy" @click="prepare('resources/list')">列出资源</el-button>
-      <el-button :disabled="busy" @click="prepare('resources/templates/list')">资源模板</el-button>
-      <el-button :disabled="busy" @click="prepare('prompts/list')">列出提示词</el-button>
+    <div class="inspector-toolbar">
+      <el-alert type="warning" :closable="false" show-icon title="调试请求会在当前节点真实执行，工具调用可能产生外部副作用；失败时不会自动重试。" />
+      <div class="quick-actions">
+        <el-button size="small" :disabled="busy" @click="prepare('server/discover')">发现能力</el-button>
+        <el-button size="small" :disabled="busy || !nodeId" @click="refreshTools">刷新工具列表</el-button>
+        <el-button size="small" :disabled="busy" @click="prepare('resources/list')">列出资源</el-button>
+        <el-button size="small" :disabled="busy" @click="prepare('resources/templates/list')">资源模板</el-button>
+        <el-button size="small" :disabled="busy" @click="prepare('prompts/list')">列出提示词</el-button>
+      </div>
     </div>
     <div class="inspector-grid">
       <div class="request-pane">
         <div class="section-title">请求配置</div>
-        <el-form label-position="top">
+        <el-form label-position="top" size="small">
           <el-form-item label="MCP 方法">
             <el-select v-model="method" :disabled="busy" @change="prepare" aria-label="MCP 方法">
               <el-option v-for="item in methods" :key="item" :label="item" :value="item" />
             </el-select>
           </el-form-item>
-          <el-form-item v-if="method === 'tools/call'" label="选择节点工具">
-            <el-select v-model="selectedTool" filterable clearable :disabled="busy" placeholder="选择工具并生成参数模板" @change="selectTool" aria-label="选择节点工具">
-              <el-option v-for="tool in availableTools" :key="tool.name" :label="tool.name" :value="tool.name" />
+          <el-form-item :label="`选择节点工具（${availableTools.length} 个）`">
+            <el-select v-model="selectedTool" filterable clearable :disabled="busy" placeholder="搜索工具名称或标题，选择后准备调用" @change="selectTool" aria-label="选择节点工具" no-data-text="暂无已注册工具，请刷新列表或检查脚本同步">
+              <el-option v-for="tool in availableTools" :key="tool.name" :label="tool.title ? `${tool.name} · ${tool.title}` : tool.name" :value="tool.name" />
             </el-select>
             <div v-if="toolDescription" class="hint">{{ toolDescription }}</div>
+            <div class="hint">选择工具会切换到 tools/call，不会自动执行；自定义脚本须先启用并同步到当前节点。</div>
           </el-form-item>
           <el-form-item label="params · JSON 对象">
-            <el-input v-model="paramsText" type="textarea" :rows="10" :disabled="busy" spellcheck="false" aria-label="请求参数 JSON" class="json-input" />
+            <el-input v-model="paramsText" type="textarea" :rows="6" :disabled="busy" spellcheck="false" aria-label="请求参数 JSON" class="json-input" />
           </el-form-item>
           <el-form-item>
             <el-checkbox v-model="tasksEnabled" :disabled="busy">声明 Tasks 扩展能力</el-checkbox>
             <div class="hint">工具可能返回普通结果或 task；输入能力须在下方明确声明。</div>
           </el-form-item>
           <el-collapse><el-collapse-item title="客户端能力 · JSON" name="capabilities">
-            <el-input v-model="capabilitiesText" type="textarea" :rows="5" :disabled="busy" aria-label="客户端能力 JSON" class="json-input" />
+            <el-input v-model="capabilitiesText" type="textarea" :rows="3" :disabled="busy" aria-label="客户端能力 JSON" class="json-input" />
             <div class="hint">不自动执行 sampling、elicitation 或 roots 请求；请检查 inputRequests 后手动答复。</div>
           </el-collapse-item></el-collapse>
         </el-form>
         <div class="send-actions">
-          <el-button type="primary" :loading="busy" :disabled="!nodeId" @click="send">发送请求</el-button>
-          <el-button v-if="busy" @click="stopWaiting">停止等待</el-button>
+          <el-button type="primary" size="small" :loading="busy" :disabled="!nodeId" @click="send">发送请求</el-button>
+          <el-button v-if="busy" size="small" @click="stopWaiting">停止等待</el-button>
           <span class="hint">密钥与路由头由服务端注入</span>
         </div>
         <el-alert v-if="error" type="error" :closable="false" :title="error" show-icon />
@@ -49,14 +48,14 @@
       <div class="response-pane" aria-live="polite">
         <div class="section-title">响应与任务</div>
         <div v-if="taskId" class="task-panel">
-          <div class="task-title"><strong>当前任务</strong><el-tag :type="taskTag">{{ taskStatus || '未查询' }}</el-tag></div>
+          <div class="task-title"><strong>当前任务</strong><el-tag :type="taskTag" size="small">{{ taskStatus || '未查询' }}</el-tag></div>
           <code>{{ taskId }}</code>
           <div class="task-actions">
-            <el-button :disabled="busy" @click="runTask('tasks/get')">查询状态</el-button>
-            <el-button :disabled="busy" @click="prepareTaskInput">答复输入</el-button>
-            <el-button type="danger" plain :disabled="busy || terminal" @click="cancelTask">请求取消</el-button>
+            <el-button size="small" :disabled="busy" @click="runTask('tasks/get')">查询状态</el-button>
+            <el-button size="small" :disabled="busy" @click="prepareTaskInput">答复输入</el-button>
+            <el-button size="small" type="danger" plain :disabled="busy || terminal" @click="cancelTask">请求取消</el-button>
           </div>
-          <el-checkbox v-model="autoPoll" :disabled="terminal">自动轮询（切换标签或关闭抽屉即停止）</el-checkbox>
+          <el-checkbox v-model="autoPoll" :disabled="terminal">自动轮询（离开或关闭此页面即停止）</el-checkbox>
           <div v-if="taskStatus === 'input_required'" class="hint">需要客户端输入，请核实下方 inputRequests，再编辑 tasks/update 参数。</div>
         </div>
         <div v-if="!exchange" class="empty-state">选择方法并发送请求，在这里查看原始 JSON-RPC 响应。</div>
@@ -67,13 +66,6 @@
         </template>
       </div>
     </div>
-    <div class="history-head"><strong>本次调试记录</strong><el-button link :disabled="busy" @click="history = []">清空</el-button></div>
-    <el-table :data="history" max-height="220" empty-text="尚无请求记录" @row-click="showHistory">
-      <el-table-column prop="time" label="时间" width="105" />
-      <el-table-column prop="method" label="方法" min-width="160" />
-      <el-table-column prop="outcome" label="结果" min-width="130" />
-      <el-table-column prop="duration" label="耗时" width="100" />
-    </el-table>
   </section>
 </template>
 
@@ -90,8 +82,8 @@ const paramsText = ref('{}')
 const capabilitiesText = ref('{}')
 const tasksEnabled = ref(true)
 const selectedTool = ref('')
-const discoveredTools = ref<NodeToolItem[]>([])
-const availableTools = computed(() => discoveredTools.value.length ? discoveredTools.value : props.tools)
+const discoveredTools = ref<NodeToolItem[]>()
+const availableTools = computed(() => discoveredTools.value ?? props.tools)
 const toolDescription = computed(() => availableTools.value.find(t => t.name === selectedTool.value)?.description)
 const busy = ref(false)
 const error = ref('')
@@ -103,8 +95,6 @@ const pollInterval = ref(1000)
 const autoPoll = ref(false)
 const terminal = computed(() => ['completed', 'failed', 'cancelled'].includes(taskStatus.value))
 const taskTag = computed(() => taskStatus.value === 'completed' ? 'success' : taskStatus.value === 'failed' ? 'danger' : 'info')
-type HistoryRow = { time: string; method: string; outcome: string; duration: string; exchange: InspectorExchange }
-const history = ref<HistoryRow[]>([])
 let controller: AbortController | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
@@ -134,7 +124,16 @@ function sample(schema: Record<string, unknown>): unknown {
   if (schema.type === 'object') return {}
   return ''
 }
+async function refreshTools() {
+  try { await execute('tools/list', {}, capabilities()) }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : '客户端能力无效' }
+}
 function selectTool(name: string) {
+  if (!name) {
+    if (method.value === 'tools/call') prepare('tools/call')
+    return
+  }
+  prepare('tools/call')
   const schema = availableTools.value.find(t => t.name === name)?.inputSchema
   const fields = schema?.properties as Record<string, Record<string, unknown>> | undefined
   paramsText.value = pretty({ name, arguments: Object.fromEntries(Object.entries(fields || {}).map(([key, field]) => [key, sample(field)])) })
@@ -174,8 +173,6 @@ async function execute(requestMethod: string, params: Record<string, unknown>, c
     const { data } = await inspectNode(props.nodeId, requestMethod, params, caps, requestController.signal)
     if (current !== generation) return
     exchange.value = data
-    history.value.unshift({ time: new Date().toLocaleTimeString(), method: requestMethod, outcome: data.response.error ? `${data.response.error.code} ${data.response.error.message}` : String(data.response.result?.status || data.response.result?.resultType || 'complete'), duration: `${data.durationMs} ms`, exchange: data })
-    history.value = history.value.slice(0, 30)
     const result = data.response.result
     if (requestMethod === 'tools/list' && Array.isArray(result?.tools)) discoveredTools.value = result.tools as NodeToolItem[]
     if (requestMethod === 'tools/call' && result?.resultType !== 'task') {
@@ -215,38 +212,41 @@ function prepareTaskInput() {
   paramsText.value = pretty({ taskId: taskId.value, inputResponses: Object.fromEntries(Object.keys(inputRequests.value).map(key => [key, {}])) })
 }
 async function cancelTask() { prepare('tasks/cancel'); await send() }
-function showHistory(row: HistoryRow) { exchange.value = row.exchange }
 function stopWaiting() { autoPoll.value = false; clearTimeout(timer); controller?.abort() }
 watch(autoPoll, schedulePoll)
 watch(() => props.active, active => { if (!active) stopWaiting(); else schedulePoll() })
 watch(() => props.nodeId, () => {
   generation++; controller?.abort(); clearTimeout(timer); busy.value = false
   autoPoll.value = false; taskId.value = ''; taskStatus.value = ''; inputRequests.value = {}
-  exchange.value = undefined; history.value = []; error.value = ''; discoveredTools.value = []; selectedTool.value = ''
+  exchange.value = undefined; error.value = ''; discoveredTools.value = undefined; selectedTool.value = ''
   prepare('server/discover')
 })
 onBeforeUnmount(() => { generation++; controller?.abort(); clearTimeout(timer) })
 </script>
 
 <style scoped>
-.inspector { display: flex; flex-direction: column; gap: 16px; color: var(--el-text-color-primary); }
-.inspector-heading, .task-title, .response-meta, .history-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.inspector-heading strong { font-size: 17px; }
-.inspector-heading p, .hint { margin: 6px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
-.quick-actions, .send-actions, .task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inspector { display: flex; flex-direction: column; gap: 10px; color: var(--el-text-color-primary); height: calc(100vh - 120px); min-height: 420px; }
+.inspector-toolbar { display: flex; align-items: center; gap: 10px; }
+.inspector-toolbar :deep(.el-alert) { flex: 1; padding: 4px 12px; }
+.inspector-toolbar :deep(.el-alert__title) { font-size: 12px; line-height: 1.4; }
+.quick-actions, .send-actions, .task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 .quick-actions :deep(.el-button), .send-actions :deep(.el-button), .task-actions :deep(.el-button) { margin-left: 0; }
-.inspector-grid { display: grid; grid-template-columns: minmax(280px, 0.9fr) minmax(320px, 1.1fr); border: 1px solid var(--el-border-color); border-radius: 6px; overflow: hidden; }
-.request-pane, .response-pane { padding: 18px; min-width: 0; }
+.inspector-grid { display: grid; grid-template-columns: minmax(240px, 0.9fr) minmax(320px, 1.1fr); border: 1px solid var(--el-border-color); border-radius: 6px; overflow: hidden; flex: 1; min-height: 0; }
+.request-pane, .response-pane { padding: 10px 12px; min-width: 0; overflow-y: auto; }
 .request-pane { border-right: 1px solid var(--el-border-color); }
-.response-pane { background: var(--el-fill-color-lighter); }
-.section-title { font-size: 13px; font-weight: 600; margin-bottom: 16px; }
-.send-actions { margin: 16px 0; }
+.response-pane { background: var(--el-fill-color-lighter); display: flex; flex-direction: column; }
+.section-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.request-pane :deep(.el-form-item) { margin-bottom: 8px; }
+.request-pane :deep(.el-form-item__label) { margin-bottom: 2px; line-height: 1.3; font-size: 12px; }
+.send-actions { margin: 2px 0; }
 .json-input :deep(textarea), .json-output, .task-panel code { font-family: Consolas, monospace; font-size: 12px; }
-.json-output { background: var(--el-bg-color); padding: 14px; border: 1px solid var(--el-border-color-lighter); border-radius: 4px; max-height: 480px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
-.response-meta { font-size: 12px; color: var(--el-text-color-secondary); }
-.empty-state { padding: 70px 15px; text-align: center; color: var(--el-text-color-secondary); line-height: 1.8; }
-.task-panel { padding: 14px; margin-bottom: 18px; border: 1px solid var(--el-color-primary-light-7); border-radius: 4px; background: var(--el-color-primary-light-9); }
-.task-panel code { display: block; overflow-wrap: anywhere; margin: 12px 0; }
-.task-actions { margin-bottom: 10px; }
-@media (max-width: 1000px) { .inspector-grid { grid-template-columns: 1fr; } .request-pane { border-right: 0; border-bottom: 1px solid var(--el-border-color); } }
+.json-output { background: var(--el-bg-color); padding: 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 4px; max-height: none; flex: 1; min-height: 60px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.response-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 6px; }
+.empty-state { padding: 28px 15px; text-align: center; color: var(--el-text-color-secondary); line-height: 1.6; }
+.task-panel { padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--el-color-primary-light-7); border-radius: 4px; background: var(--el-color-primary-light-9); }
+.task-panel code { display: block; overflow-wrap: anywhere; margin: 6px 0; }
+.task-actions { margin-bottom: 4px; }
+.task-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hint { margin: 4px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
+@media (max-width: 1000px) { .inspector { height: auto; } .inspector-grid { grid-template-columns: 1fr; overflow: visible; } .request-pane, .response-pane { overflow: visible; } .request-pane { border-right: 0; border-bottom: 1px solid var(--el-border-color); } .inspector-toolbar { flex-direction: column; align-items: stretch; } }
 </style>

@@ -43,7 +43,7 @@
       </el-table>
     </el-drawer>
     <el-drawer v-model="toolsVisible"  size="80%"  title="工具管理">
-      <ToolsList :node-info="nodeInfo" :visible="toolsVisible"></ToolsList>
+      <ToolsList :node-info="nodeInfo"></ToolsList>
     </el-drawer>
   </AppPage>
 </template>
@@ -51,6 +51,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import AppForm from '@/components/AppForm.vue'
 import AppPage from '@/components/AppPage.vue'
 import AppTable from '@/components/AppTable.vue'
@@ -66,6 +67,13 @@ import {
   type EdgeNode,
 } from '@/services/edgeNodes.ts'
 import ToolsList from "@/views/EdgeNodesView/ToolsList.vue";
+
+const router = useRouter()
+function openInspector(row: EdgeNode) {
+  if (typeof row.id !== 'number') return
+  const { href } = router.resolve({ name: 'mcp-inspector', params: { nodeId: row.id } })
+  window.open(href, '_blank', 'noopener,noreferrer')
+}
 
 // 节点Tools 管理
 const toolsVisible = ref(false)
@@ -107,12 +115,13 @@ const tableColumn: TableColumn[] = [
   {
     prop: '#',
     label: '操作',
-    minWidth: 200,
+    minWidth: 310,
     btns: [
       { label: '查看账号', type: 'primary', click: (row) => openAccounts(row as EdgeNode) },
       { label: '编辑', type: 'primary', click: (row) => openEdit(row as EdgeNode) },
       { label: '删除', type: 'danger', click: (row) => removeRow(row as EdgeNode) },
       { label: '管理Tools', type: 'primary', click: (row) => manageTools(row as EdgeNode) },
+      { label: 'MCP Inspector', type: 'primary', click: (row) => openInspector(row as EdgeNode) },
     ],
   },
   { prop: 'nodeName', label: '节点名称', minWidth: 140 },
