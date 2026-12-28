@@ -1,5 +1,6 @@
 package com.rfkj.huntingserver.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rfkj.huntingserver.dto.PageResult;
 import com.rfkj.huntingserver.entity.Task;
@@ -130,6 +131,24 @@ public class TaskService {
     @Transactional(readOnly = true)
     public Object readJson(String taskId) {
         return readJson(requireTask(taskId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Task> findOpenHuntingTasks() {
+        return taskRepo.findOpenHuntingTasks(java.time.Instant.now());
+    }
+
+    @Transactional(readOnly = true)
+    public JsonNode readHuntingCondition(String taskId) {
+        Task task = requireTask(taskId);
+        if (task.getMqRequestKey() == null || !"COLLECT".equals(task.getTaskType()) || task.getParamsPayload() == null) {
+            throw ApiException.badRequest("任务不包含 MQ 寻人条件");
+        }
+        try {
+            return objectMapper.readTree(task.getParamsPayload()).path("payload").path("hunting_condition");
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("已受理寻人任务的参数无法读取", e);
+        }
     }
 
     /**

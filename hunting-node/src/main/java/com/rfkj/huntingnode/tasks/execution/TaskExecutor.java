@@ -155,6 +155,11 @@ public final class TaskExecutor implements AutoCloseable {
         }
     }
 
+    /** A deadline can mark SQLite terminal before the tool worker finishes unwinding. */
+    public boolean isExecuting(String taskId) {
+        return running.containsKey(taskId);
+    }
+
     public void cancel(String taskId, String owner) {
         if (!store.requestCancel(taskId, owner)) {
             throw McpException.invalidParams("Task not found or expired");

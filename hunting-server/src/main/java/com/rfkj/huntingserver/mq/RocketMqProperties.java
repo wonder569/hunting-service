@@ -9,7 +9,18 @@ public class RocketMqProperties {
     private boolean enabled = true;
     private String endpoints;
     private String topic;
+    private String requestedTag = "requested";
+    private String cancelledTag = "cancelled";
     private String consumerGroup;
+
+    public String getRequestedTag() { return requestedTag; }
+    public void setRequestedTag(String requestedTag) { this.requestedTag = requestedTag; }
+    public String getCancelledTag() { return cancelledTag; }
+    public void setCancelledTag(String cancelledTag) { this.cancelledTag = cancelledTag; }
+
+    public String subscriptionTags() {
+        return requestedTag + " || " + cancelledTag;
+    }
     private int requestTimeoutSeconds = 10;
     private int consumptionThreadCount = 5;
     /**
@@ -22,9 +33,16 @@ public class RocketMqProperties {
     public void validate() {
         if (endpoints == null || endpoints.isBlank()) throw new IllegalArgumentException("app.rocketmq.endpoints 必填（Proxy gRPC 地址）");
         if (topic == null || topic.isBlank()) throw new IllegalArgumentException("app.rocketmq.topic 必填");
+        if (!validTag(requestedTag) || !validTag(cancelledTag) || requestedTag.equals(cancelledTag)) {
+            throw new IllegalArgumentException("RocketMQ requested-tag 和 cancelled-tag 必须是不同的单个 TAG");
+        }
         if (consumerGroup == null || consumerGroup.isBlank()) throw new IllegalArgumentException("app.rocketmq.consumer-group 必填");
         if (requestTimeoutSeconds < 1 || consumptionThreadCount < 1 || reconnectIntervalSeconds < 1) throw new IllegalArgumentException("RocketMQ 超时、消费线程数和重连间隔必须大于 0");
         if (hasText(accessKey) != hasText(secretKey)) throw new IllegalArgumentException("RocketMQ access-key 和 secret-key 必须同时配置");
+    }
+
+    private boolean validTag(String value) {
+        return value != null && value.matches("[^\\s|*]+");
     }
 
     private boolean hasText(String value) {
@@ -121,6 +139,8 @@ public class RocketMqProperties {
         if (this.isEnabled() != other.isEnabled()) return false;
         if (this.getRequestTimeoutSeconds() != other.getRequestTimeoutSeconds()) return false;
         if (this.getConsumptionThreadCount() != other.getConsumptionThreadCount()) return false;
+        if (!java.util.Objects.equals(requestedTag, other.requestedTag)
+                || !java.util.Objects.equals(cancelledTag, other.cancelledTag)) return false;
         if (this.getReconnectIntervalSeconds() != other.getReconnectIntervalSeconds()) return false;
         Object this$endpoints = this.getEndpoints();
         Object other$endpoints = other.getEndpoints();
@@ -151,6 +171,7 @@ public class RocketMqProperties {
         result = result * PRIME + (this.isEnabled() ? 79 : 97);
         result = result * PRIME + this.getRequestTimeoutSeconds();
         result = result * PRIME + this.getConsumptionThreadCount();
+        result = result * PRIME + java.util.Objects.hash(requestedTag, cancelledTag);
         result = result * PRIME + this.getReconnectIntervalSeconds();
         Object $endpoints = this.getEndpoints();
         result = result * PRIME + ($endpoints == null ? 43 : $endpoints.hashCode());

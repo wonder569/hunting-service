@@ -5,6 +5,7 @@ import com.rfkj.huntingserver.entity.RocketMqInboxMessage;
 import com.rfkj.huntingserver.entity.Task;
 import com.rfkj.huntingserver.repo.RocketMqInboxRepo;
 import com.rfkj.huntingserver.repo.TaskRepo;
+import com.rfkj.huntingserver.service.TaskCancelService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.security.MessageDigest;
@@ -17,10 +18,13 @@ public class TalentHuntingMessageHandler implements HuntingMessageHandler {
     private final TaskRepo tasks;
     private final RocketMqProperties properties;
     private final TransactionTemplate transaction;
+    private final TaskCancelService cancelService;
     private final TalentHuntingEventParser parser = new TalentHuntingEventParser();
     private final ObjectMapper mapper = new ObjectMapper();
-    public TalentHuntingMessageHandler(RocketMqInboxRepo inbox, TaskRepo tasks, RocketMqProperties properties, TransactionTemplate transaction) {
+    public TalentHuntingMessageHandler(RocketMqInboxRepo inbox, TaskRepo tasks, RocketMqProperties properties,
+                                       TransactionTemplate transaction, TaskCancelService cancelService) {
         this.inbox = inbox; this.tasks = tasks; this.properties = properties; this.transaction = transaction;
+        this.cancelService = cancelService;
     }
     @Override public void handle(HuntingMessage message) throws Exception {
         TalentHuntingEventParser.Event event = null;
@@ -40,20 +44,16 @@ public class TalentHuntingMessageHandler implements HuntingMessageHandler {
                     receipt.setEventId(parsed.eventId()); receipt.setEventType(parsed.eventType());
                     receipt.setEventVersion(parsed.version()); receipt.setOccurredAt(parsed.occurredAt());
                     receipt.setTaskId(parsed.taskId()); receipt.setTraceId(parsed.traceId());
-                    if (!"talent.hunting.requested".equals(parsed.eventType())) {
-                        receipt.setStatus("IGNORED"); receipt.setProcessingNote("不支持的事件类型，已保留原文");
-                    } else {
-                        String requestKey = hash("task", parsed.source(), parsed.taskId());
-                        if (tasks.existsByMqRequestKey(requestKey) || tasks.existsByTaskId(parsed.taskId())) {
-                            receipt.setStatus("DUPLICATE"); receipt.setProcessingNote("任务已存在，不覆盖状态或重新执行");
-                        } else {
-                            Task task = new Task();
-                            task.setTaskId(parsed.taskId()); task.setTraceId(parsed.traceId());
-                            task.setJdId(parsed.jdId()); task.setOwnerId(parsed.ownerId()); task.setSource(parsed.source());
-                            task.setEventId(parsed.eventId()); task.setMqRequestKey(requestKey); task.setIdempotencyKey(parsed.eventId());
-                            task.setTaskType("COLLECT"); task.setTaskStatus("PENDING"); task.setTargetCount(parsed.recruitmentMax());
-                            task.setFoundCount(0); task.setUploadedCount(0); task.setParamsPayload(parsed.envelope().toString());
-                            tasks.saveAndFlush(task); receipt.setStatus("ACCEPTED");
+                    switch (parsed.eventType()) {
+                        case TalentHuntingEventParser.CANCELLED -> {
+                            boolean accepted = cancelService.recordRequest(parsed.taskId(), parsed.source(),
+                                    hash("task", parsed.source(), parsed.taskId()), parsed.eventId(), parsed.traceId());
+                            receipt.setStatus(accepted ? "ACCEPTED" : "IGNORED");
+                            receipt.setProcessingNote(accepted ? TaskCancelService.CANCEL_REASON : "非对应的 MQ 寻人任务，或任务已结束");
+                        }
+                        case TalentHuntingEventParser.REQUESTED -> acceptRequest(parsed, receipt);
+                        default -> {
+                            receipt.setStatus("IGNORED"); receipt.setProcessingNote("不支持的事件类型，已保留原文");
                         }
                     }
                 }
@@ -64,6 +64,31 @@ public class TalentHuntingMessageHandler implements HuntingMessageHandler {
             // a same-task/new-event race retries and becomes DUPLICATE on redelivery.
             if (!inbox.existsByDedupKey(key)) throw e;
         }
+    }
+    private void acceptRequest(TalentHuntingEventParser.Event event, RocketMqInboxMessage receipt) {
+        String requestKey = hash("task", event.source(), event.taskId());
+        Task task = tasks.lockByTaskId(event.taskId());
+        // A cancelled-first placeholder is the only existing task a requested event may fill in.
+        if (task != null && !(requestKey.equals(task.getMqRequestKey()) && task.getParamsPayload() == null
+                && Boolean.TRUE.equals(task.getCancelRequested()))) {
+            receipt.setStatus("DUPLICATE"); receipt.setProcessingNote("任务已存在，不覆盖状态或重新执行");
+            return;
+        }
+        if (task == null) {
+            task = new Task();
+            task.setTaskId(event.taskId()); task.setSource(event.source()); task.setMqRequestKey(requestKey);
+            task.setTaskType("COLLECT"); task.setTaskStatus("PENDING");
+            task.setFoundCount(0); task.setUploadedCount(0);
+        } else {
+            // Early cancellation is held until its request supplies the real progress target.
+            task.setTaskStatus("PENDING");
+        }
+        task.setTraceId(event.traceId()); task.setJdId(event.jdId()); task.setOwnerId(event.ownerId());
+        task.setEventId(event.eventId()); task.setIdempotencyKey(event.eventId());
+        task.setTargetCount(event.recruitmentMax()); task.setTaskEndTime(event.taskEndTime());
+        task.setParamsPayload(event.envelope().toString());
+        tasks.saveAndFlush(task);
+        receipt.setStatus("ACCEPTED");
     }
     private RocketMqInboxMessage receipt(HuntingMessage message, String key) {
         var receipt = new RocketMqInboxMessage(); receipt.setDedupKey(key); receipt.setMessageId(message.messageId());

@@ -1,0 +1,31 @@
+package com.rfkj.huntingserver.repo;
+
+import com.rfkj.huntingserver.entity.HuntingUpload;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.Instant;
+import java.util.List;
+
+public interface HuntingUploadRepo extends JpaRepository<HuntingUpload, Long> {
+
+    List<HuntingUpload> findByTaskIdOrderByIdAsc(String taskId);
+
+    long countByTaskIdAndStatus(String taskId, String status);
+
+    long countByStatusAndSentAtGreaterThanEqual(String status, Instant start);
+
+    List<HuntingUpload> findByStatusAndUpdatedAtBeforeOrderByIdAsc(String status, Instant cutoff, Pageable page);
+
+    @Modifying
+    @Query("update HuntingUpload u set u.status = :status, u.attempts = u.attempts + :increment, "
+            + "u.updatedAt = :now, u.sentAt = :sentAt, u.platformAssetId = :assetId, u.lastError = :error "
+            + "where u.id = :id and u.status = :expected")
+    int transition(@Param("id") Long id, @Param("expected") String expected, @Param("status") String status,
+                   @Param("increment") int increment, @Param("now") Instant now, @Param("sentAt") Instant sentAt,
+                   @Param("assetId") String assetId, @Param("error") String error);
+
+}

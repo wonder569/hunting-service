@@ -54,8 +54,13 @@ public class TaskQueueService {
         if (taskId == null) {
             throw ApiException.badRequest("taskId 不能为空");
         }
-        if (!tasks.existsByTaskId(taskId)) {
+        Task task = tasks.lockByTaskId(taskId);
+        if (task == null) {
             throw ApiException.notFound("任务不存在：" + taskId);
+        }
+        if (TaskCancelService.managed(task) && (Boolean.TRUE.equals(task.getCancelRequested())
+                || !("PENDING".equals(task.getTaskStatus()) || "RUNNING".equals(task.getTaskStatus())))) {
+            throw ApiException.conflict("寻人任务已停止：" + taskId);
         }
         if (request.channelId() == null) {
             throw ApiException.badRequest("channelId 不能为空");
@@ -151,8 +156,10 @@ public class TaskQueueService {
         if (taskId == null || taskId.isBlank()) {
             return;
         }
-        Task task = tasks.findByTaskId(taskId);
-        if (task == null || "REJECT".equals(task.getTaskStatus())) {
+        Task task = tasks.lockByTaskId(taskId);
+        // An attempt only produces a collection result; the orchestrator owns the MQ task's
+        // progress and all parent transitions (including completion and cancellation).
+        if (task == null || "REJECT".equals(task.getTaskStatus()) || TaskCancelService.managed(task)) {
             return;
         }
         List<TaskAttempt> all = attempts.findByTaskIdOrderByIdAsc(taskId);

@@ -15,6 +15,7 @@ import com.rfkj.huntingserver.repo.UserRepo;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import java.time.Instant;
 import java.util.Date;
 
 /**
@@ -138,8 +139,14 @@ public class DataInitializer implements CommandLineRunner {
         candidate.setCandidateOnlineLink(link);
         candidate.setCandidateContact(contact);
         candidate.setCandidateChatStatus(chatStatus);
-        candidate.setCandidateLastChatTime("2026-12-09 10:00:00");
+        candidate.setCandidateLastChatTime(Instant.parse("2026-12-09T02:00:00Z"));
         candidate.setCandidateIsUploaded(uploaded);
+        // 演示数据没有简历产物与渠道原始字段：画像标记为 SKIPPED，只能被最低级别匹配命中。
+        candidate.setProfileStatus(com.rfkj.huntingserver.entity.CandidateProfileStatus.SKIPPED);
+        Instant now = Instant.now();
+        candidate.setCollectedAt(now);
+        candidate.setCreatedAt(now);
+        candidate.setUpdatedAt(now);
         return candidate;
     }
 

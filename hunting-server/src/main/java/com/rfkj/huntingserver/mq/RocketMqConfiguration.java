@@ -14,9 +14,10 @@ public class RocketMqConfiguration {
     @Bean
     @ConditionalOnMissingBean(HuntingMessageHandler.class)
     HuntingMessageHandler talentHuntingMessageHandler(RocketMqInboxRepo inbox, RocketMqProperties properties,
-            com.rfkj.huntingserver.repo.TaskRepo tasks, org.springframework.transaction.PlatformTransactionManager manager) {
+            com.rfkj.huntingserver.repo.TaskRepo tasks, org.springframework.transaction.PlatformTransactionManager manager,
+            com.rfkj.huntingserver.service.TaskCancelService cancelService) {
         return new TalentHuntingMessageHandler(inbox, tasks, properties,
-                new org.springframework.transaction.support.TransactionTemplate(manager));
+                new org.springframework.transaction.support.TransactionTemplate(manager), cancelService);
     }
     @Bean
     RocketMqGrpcClient rocketMqGrpcClient(RocketMqProperties properties, HuntingMessageHandler handler) {

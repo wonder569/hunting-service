@@ -33,8 +33,17 @@ public final class TaskResults {
         return convert(entry, "task", false);
     }
 
-    public static TaskResult detailed(Entry entry) {
-        return convert(entry, "complete", true);
+    public static TaskResult detailed(Entry entry, boolean executing) {
+        TaskResult result = convert(entry, "complete", true);
+        // Only a deadline failure may be visible while the actual tool is still executing.
+        // Keep ordinary terminal results immutable and wire-compatible.
+        if (!"failed".equals(result.status()) || result.statusMessage() == null
+                || !result.statusMessage().startsWith("Task execution deadline exceeded")) {
+            return result;
+        }
+        return new TaskResult(result.resultType(), result.taskId(), result.status(), result.statusMessage(),
+                result.createdAt(), result.lastUpdatedAt(), result.ttlMs(), result.pollIntervalMs(), result.result(),
+                result.error(), result.inputRequests(), Map.of("hunting/executing", executing));
     }
 
     private static TaskResult convert(Entry entry, String resultType, boolean detailed) {

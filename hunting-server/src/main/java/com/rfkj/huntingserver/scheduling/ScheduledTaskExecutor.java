@@ -9,6 +9,7 @@ import com.rfkj.huntingserver.mcpclient.McpClientManage;
 import com.rfkj.huntingserver.mcpclient.NodeMcpClients;
 import com.rfkj.huntingserver.repo.ScheduledTaskLogRepo;
 import com.rfkj.huntingserver.repo.ScheduledTaskRepo;
+import com.rfkj.huntingserver.service.CandidateResultIngestor;
 import com.rfkj.huntingserver.service.TaskQueueService;
 import com.rfkj.huntingserver.service.TaskService;
 import org.slf4j.Logger;
@@ -53,6 +54,7 @@ public class ScheduledTaskExecutor {
     private final McpClientManage mcpClientManage;
     private final NodeMcpClients nodeClients;
     private final TaskQueueService taskQueue;
+    private final CandidateResultIngestor candidateResults;
     // 脚本返回值序列化为纯 JSON，与 TaskService/GroovyEngine 一样用独立 mapper
     private final ObjectMapper json = new ObjectMapper();
 
@@ -65,7 +67,8 @@ public class ScheduledTaskExecutor {
                                  McpClient mcpClient,
                                  McpClientManage mcpClientManage,
                                  NodeMcpClients nodeClients,
-                                 TaskQueueService taskQueue) {
+                                 TaskQueueService taskQueue,
+                                 CandidateResultIngestor candidateResults) {
         this.tasks = tasks;
         this.logs = logs;
         this.engine = engine;
@@ -76,6 +79,7 @@ public class ScheduledTaskExecutor {
         this.mcpClientManage = mcpClientManage;
         this.nodeClients = nodeClients;
         this.taskQueue = taskQueue;
+        this.candidateResults = candidateResults;
     }
 
     public void execute(Integer id, boolean manual) {
@@ -140,6 +144,7 @@ public class ScheduledTaskExecutor {
         taskInfo.setTaskStatus("SUCCESS");
         taskInfo.setResultPayload(result == null ? null : json.writeValueAsString(result));
         taskService.create(taskInfo);
+        candidateResults.ingestScheduled(runId, result);
     }
 
     static String limit(String value, int max) {

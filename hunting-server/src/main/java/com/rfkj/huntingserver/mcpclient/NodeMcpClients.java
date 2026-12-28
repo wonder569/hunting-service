@@ -1,6 +1,8 @@
 package com.rfkj.huntingserver.mcpclient;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.json.McpJsonDefaults;
 import com.rfkj.huntingcommon.utils.ContentAddressedFiles;
 import com.rfkj.huntingserver.entity.Account;
 import com.rfkj.huntingserver.entity.Channel;
@@ -9,14 +11,17 @@ import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.ChannelRepo;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
 import com.rfkj.huntingserver.service.ArtifactService;
+import io.modelcontextprotocol.modern.JsonRpc;
 import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.client.McpSyncClient;
+import io.modelcontextprotocol.modern.client.transport.McpTransportRequest;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
@@ -25,15 +30,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 节点 MCP 调用门面：账号/渠道解析、参数注入、结果解包与工具清单读取。
  *
  * <p>连接由 {@link McpClient} 统一池化（按 nodeId + 配置签名），本类不再自己维护客户端缓存。
  * 节点使用 2026-07-28 MODERN 无状态协议：每个请求独立携带协议版本与能力声明，没有会话，
- * 传输失败时丢弃池化客户端即可重试。节点当前暴露的是「同步工具」：一次 tools/call 直接返回
- * 业务结果，没有作业提交/轮询接口，因此业务调用一律走 {@link #callToolForAccount}，
- * 由服务端注入账号与渠道后同步执行。</p>
+ * 普通业务调用由服务端注入账号和渠道后同步执行；MQ 寻人执行段另外接入节点 Tasks 扩展。</p>
  *
  * <p>节点级工具（目前只有 {@value #HEALTH_TOOL}）不需要账号，可用 {@link #callTool} 直接调用。</p>
  */
@@ -93,6 +97,89 @@ public class NodeMcpClients implements AutoCloseable {
             throw new NodeTransportException("连接节点 MCP 失败：node=" + nodeId + ", " + describe(e), e);
         }
         return invoke(nodeId, tool, args, client);
+    }
+
+    private static final String TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
+    private static final Duration TASK_RPC_TIMEOUT = Duration.ofSeconds(10);
+
+    /** Submit only through the node selected for this attempt; never infer task IDs from jobKey. */
+    public NodeTask submitTask(Integer nodeId, Integer accountId, String toolName, Map<String, Object> arguments) {
+        Account account = requireAccount(accountId);
+        if (!nodeId.equals(account.getRelateEdgeNode())) {
+            throw new IllegalStateException("调度后账号绑定的节点发生变更");
+        }
+        String tool = requireToolName(toolName);
+        Map<String, Object> args = withAccountArguments(account, requireChannel(account), arguments);
+        var reply = taskRpc(nodeId, "tools/call", tool, Map.of("name", tool, "arguments", args));
+        if ("task".equals(reply.path("resultType").asText())) {
+            String taskId = reply.path("taskId").asText("");
+            if (taskId.isBlank() || taskId.length() > 64) {
+                throw new NodeTransportException("节点未返回可持久化的 MCP taskId", null);
+            }
+            return new NodeTask(taskId, null);
+        }
+        // A node may be configured to run this tool synchronously. A complete reply proves
+        // the call returned, but there was no remotely cancellable ID while it was executing.
+        return new NodeTask(null, toolResult(nodeId, tool, reply));
+    }
+
+    public record NodeTask(String id, Object immediateResult) { }
+    public record NodeTaskStatus(String status, String message, JsonNode result, Boolean executing) {
+        public boolean terminal() {
+            // Older nodes publish a deadline failure before worker exit. Do not interpret
+            // that particular outcome as stopped without the optional execution marker.
+            if (Boolean.TRUE.equals(executing) || (executing == null && "failed".equals(status)
+                    && message != null && message.startsWith("Task execution deadline exceeded"))) {
+                return false;
+            }
+            return "completed".equals(status) || "cancelled".equals(status) || "failed".equals(status);
+        }
+    }
+
+    public NodeTaskStatus getTask(Integer nodeId, String taskId) {
+        var result = taskRpc(nodeId, "tasks/get", taskId, Map.of("taskId", taskId));
+        if (!taskId.equals(result.path("taskId").asText()) || !result.path("status").isTextual()) {
+            throw new NodeTransportException("节点返回的 MCP 任务身份或状态无效", null);
+        }
+        JsonNode executing = result.path("_meta").path("hunting/executing");
+        return new NodeTaskStatus(result.path("status").asText(), result.path("statusMessage").asText(null),
+                result.path("result"), executing.isBoolean() ? executing.booleanValue() : null);
+    }
+
+    public void cancelTask(Integer nodeId, String taskId) {
+        taskRpc(nodeId, "tasks/cancel", taskId, Map.of("taskId", taskId));
+    }
+
+    public Object toolResult(Integer nodeId, String toolName, JsonNode result) {
+        if (!result.isObject() || (!result.has("content") && !result.has("structuredContent"))) {
+            throw new IllegalStateException("节点返回了不支持的工具结果，工具可能需要交互输入");
+        }
+        return toValue(nodeId, toolName, McpJsonDefaults.getMapper()
+                .convertValue(json.convertValue(result, Map.class), McpSchema.CallToolResult.class));
+    }
+
+    private JsonNode taskRpc(Integer nodeId, String method, String name, Map<String, Object> params) {
+        String version = McpSchema.LATEST_PROTOCOL_VERSION;
+        String id = UUID.randomUUID().toString();
+        Map<String, Object> body = new LinkedHashMap<>(params);
+        body.put("_meta", Map.of(McpSchema.MetaKeys.PROTOCOL_VERSION, version,
+                McpSchema.MetaKeys.CLIENT_CAPABILITIES, Map.of("extensions", Map.of(TASKS_EXTENSION, Map.of()))));
+        var request = McpTransportRequest.builder(new JsonRpc.JSONRPCRequest(method, id, body), version)
+                .name(name).roundTimeout(TASK_RPC_TIMEOUT).build();
+        JsonRpc.JSONRPCResponse response;
+        try {
+            response = mcpClient.transportForNode(nodeId).exchange(request)
+                    .ofType(JsonRpc.JSONRPCResponse.class).blockFirst(TASK_RPC_TIMEOUT);
+        } catch (RuntimeException e) {
+            throw new NodeTransportException("节点 MCP Tasks 传输失败：" + method, e);
+        }
+        if (response == null || !id.equals(response.id())) {
+            throw new NodeTransportException("节点 MCP Tasks 响应缺失或无法关联：" + method, null);
+        }
+        if (response.error() != null) {
+            throw new McpException(response.error());
+        }
+        return json.valueToTree(response.result());
     }
 
     /**

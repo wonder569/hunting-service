@@ -69,7 +69,7 @@ public final class TasksFeature implements McpFeature {
                 throw McpException.invalidParams("Task not found or expired");
             }
             return switch (context.method()) {
-                case "tasks/get" -> McpAsyncResponse.result(TaskResults.detailed(entry));
+                case "tasks/get" -> McpAsyncResponse.result(TaskResults.detailed(entry, executor.isExecuting(taskId)));
                 case "tasks/cancel" -> {
                     executor.cancel(taskId, owner);
                     yield McpAsyncResponse.result(new TaskResults.Acknowledgement());

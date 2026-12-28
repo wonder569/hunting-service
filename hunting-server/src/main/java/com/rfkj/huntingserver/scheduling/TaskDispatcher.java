@@ -12,7 +12,10 @@ import com.rfkj.huntingserver.mcpclient.NodeTransportException;
 import com.rfkj.huntingserver.repo.AccountRepo;
 import com.rfkj.huntingserver.repo.EdgeNodeRepo;
 import com.rfkj.huntingserver.repo.TaskAttemptRepo;
+import com.rfkj.huntingserver.service.CandidateResultIngestor;
 import com.rfkj.huntingserver.service.TaskQueueService;
+import com.rfkj.huntingserver.service.TaskCancelService;
+import io.modelcontextprotocol.modern.McpException;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -36,9 +39,9 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * 任务队列调度器：把 {@link TaskQueueService} 入队的执行段派发到边缘节点执行。
  *
- * <p>节点暴露的是<b>同步</b> MCP 工具（一次 tools/call 直接返回业务结果，没有作业提交/轮询接口），
- * 因此状态机是 {@code QUEUED → SUBMITTED → RUNNING → SUCCEEDED/FAILED}：
- * SUBMITTED 表示已绑定账号与节点并交给执行线程，RUNNING 表示 tools/call 已发出。</p>
+ * <p>普通执行段沿用同步 tools/call；归属 MQ 寻人任务的执行段声明 Tasks 扩展，
+ * 持久化节点 taskId，轮询结果与协作取消。SUBMITTED 表示已绑定账号与节点，
+ * RUNNING 表示已进入发送或轮询阶段。</p>
  *
  * <p>一轮 {@link #tick()} 只做数据库操作，顺序固定：</p>
  * <ol>
@@ -69,6 +72,9 @@ public class TaskDispatcher {
     private final NodeMcpClients nodeClients;
     private final TaskQueueService taskQueue;
     private final TaskQueueProperties properties;
+    private final TaskCancelService cancellations;
+    private final CandidateResultIngestor candidateResults;
+    private static final String NODE_SUBMITTING = "<submitting>";
     // 与 TaskQueueService/GroovyEngine 一致：执行段参数与结果都是纯 JSON，用独立 mapper 即可
     private final ObjectMapper json = new ObjectMapper();
 
@@ -84,13 +90,17 @@ public class TaskDispatcher {
                           EdgeNodeRepo nodes,
                           NodeMcpClients nodeClients,
                           TaskQueueService taskQueue,
-                          TaskQueueProperties properties) {
+                          TaskQueueProperties properties,
+                          TaskCancelService cancellations,
+                          CandidateResultIngestor candidateResults) {
         this.attempts = attempts;
         this.accounts = accounts;
         this.nodes = nodes;
         this.nodeClients = nodeClients;
         this.taskQueue = taskQueue;
         this.properties = properties;
+        this.cancellations = cancellations;
+        this.candidateResults = candidateResults;
     }
 
     @PostConstruct
@@ -146,6 +156,16 @@ public class TaskDispatcher {
             if (inFlight.containsKey(attempt.getId())) {
                 continue;
             }
+            if (TaskCancelService.managed(cancellations.findTask(attempt.getTaskId()))
+                    && TaskAttemptStatus.RUNNING.equals(attempt.getStatus())) {
+                if (attempt.getJobId() == null || NODE_SUBMITTING.equals(attempt.getJobId())) {
+                    unconfirmed(attempt, "执行结果未确认，缺少节点 MCP taskId；不能重派或确认停止");
+                } else if (inFlight.size() < Math.max(1, properties.getWorkerThreads())) {
+                    // Resume polling the recorded node ID, never submit a second call on restart.
+                    inFlight.put(attempt.getId(), workers.submit(() -> runAttempt(attempt.getId())));
+                }
+                continue;
+            }
             log.warn("回收孤儿执行段 attempt={}, task={}, status={}",
                     attempt.getId(), attempt.getTaskId(), attempt.getStatus());
             requeueOrExhaust(attempt.getId(), "OUTCOME_UNKNOWN", "调度器未发现执行线程，节点是否已执行未知");
@@ -156,6 +176,10 @@ public class TaskDispatcher {
         long maxSeconds = Math.max(1, properties.getMaxJobSeconds());
         Instant now = Instant.now();
         for (TaskAttempt attempt : attempts.findByStatusIn(TaskAttemptStatus.ACTIVE)) {
+            if (TaskCancelService.managed(cancellations.findTask(attempt.getTaskId()))) {
+                // MCP attempts signal a timeout to the node and retain exclusivity until node terminal status.
+                continue;
+            }
             Instant since = attempt.getStartedAt() != null ? attempt.getStartedAt() : attempt.getSubmittedAt();
             if (since == null || since.plusSeconds(maxSeconds).isAfter(now)) {
                 continue;
@@ -248,11 +272,20 @@ public class TaskDispatcher {
         if (attempt == null || !TaskAttemptStatus.ACTIVE.contains(attempt.getStatus())) {
             return;
         }
+        var task = cancellations.findTask(attempt.getTaskId());
+        if (TaskCancelService.managed(task) && TaskAttemptStatus.RUNNING.equals(attempt.getStatus())) {
+            runManagedAttempt(attempt, Map.of());
+            return;
+        }
         Map<String, Object> arguments;
         try {
             arguments = parseArguments(attempt.getArgumentsPayload());
         } catch (IOException | RuntimeException e) {
             finish(attemptId, TaskAttemptStatus.FAILED, null, "BAD_ARGUMENTS", message(e));
+            return;
+        }
+        if (TaskCancelService.managed(task)) {
+            runManagedAttempt(attempt, arguments);
             return;
         }
         if (attempts.markRunning(attemptId, Instant.now()) == 0) {
@@ -261,7 +294,7 @@ public class TaskDispatcher {
         }
         try {
             Object result = nodeClients.callToolForAccount(attempt.getAccountId(), attempt.getToolName(), arguments);
-            finish(attemptId, TaskAttemptStatus.SUCCEEDED, limit(serialize(result)), null, null);
+            finish(attemptId, TaskAttemptStatus.SUCCEEDED, limit(serialize(result)), null, null, result);
         } catch (NodeTransportException e) {
             // 传输失败：节点是否已执行未知，可重试
             requeueOrExhaust(attemptId, "NODE_TRANSPORT", message(e));
@@ -275,6 +308,121 @@ public class TaskDispatcher {
             }
             // 工具明确返回错误（isError）或账号配置缺失，结果已知
             finish(attemptId, TaskAttemptStatus.FAILED, null, "TOOL_FAILED", message(e));
+        }
+    }
+
+    private void runManagedAttempt(TaskAttempt attempt, Map<String, Object> arguments) {
+        Long id = attempt.getId();
+        String nodeTaskId = attempt.getJobId();
+        if (TaskAttemptStatus.SUBMITTED.equals(attempt.getStatus())) {
+            if (attempts.markNodeSubmitting(id, NODE_SUBMITTING, Instant.now()) == 0) {
+                return;
+            }
+            if (cancelRequested(attempt)) {
+                finish(id, TaskAttemptStatus.CANCELLED, null, "TASK_CANCELLED", TaskCancelService.CANCEL_REASON);
+                return;
+            }
+            NodeMcpClients.NodeTask submitted;
+            try {
+                submitted = nodeClients.submitTask(attempt.getNodeId(), attempt.getAccountId(),
+                        attempt.getToolName(), arguments);
+            } catch (NodeTransportException e) {
+                // No task ID: the remote call might have executed. Keep the attempt active and visible.
+                unconfirmed(attempt, "提交结果未确认，缺少节点 MCP taskId；不能重派或确认停止");
+                return;
+            } catch (RuntimeException e) {
+                finish(id, TaskAttemptStatus.FAILED, null, "TOOL_FAILED", message(e));
+                return;
+            }
+            nodeTaskId = submitted.id();
+            if (nodeTaskId == null) {
+                finishManagedResult(attempt, submitted.immediateResult());
+                return;
+            }
+            if (attempts.bindNodeTask(id, NODE_SUBMITTING, nodeTaskId) == 0) {
+                log.error("无法绑定活动执行段的 MCP taskId: attempt={}, nodeTask={}", id, nodeTaskId);
+                return;
+            }
+        }
+        if (nodeTaskId == null || NODE_SUBMITTING.equals(nodeTaskId)) {
+            return;
+        }
+        pollManagedAttempt(attempt, nodeTaskId);
+    }
+
+    private void pollManagedAttempt(TaskAttempt attempt, String nodeTaskId) {
+        Long id = attempt.getId();
+        Instant started = attempt.getStartedAt() != null ? attempt.getStartedAt() : attempt.getSubmittedAt();
+        if (started == null) started = Instant.now();
+        Instant deadline = started.plusSeconds(Math.max(1, properties.getMaxJobSeconds()));
+        boolean cancelSent = false;
+        while (!Thread.currentThread().isInterrupted()) {
+            boolean cancelled = cancelRequested(attempt);
+            boolean timeout = !deadline.isAfter(Instant.now());
+            NodeMcpClients.NodeTaskStatus state;
+            try {
+                state = nodeClients.getTask(attempt.getNodeId(), nodeTaskId);
+                if (("working".equals(state.status()) || "input_required".equals(state.status()))
+                        && !cancelSent && (cancelled || timeout || "input_required".equals(state.status()))) {
+                    nodeClients.cancelTask(attempt.getNodeId(), nodeTaskId);
+                    cancelSent = true; // ACK only requests cancellation; poll until terminal.
+                }
+            } catch (NodeTransportException | McpException e) {
+                if (Thread.currentThread().isInterrupted()) return;
+                unconfirmed(attempt, "无法确认节点任务状态，继续轮询；不会重派或假定取消完成");
+                if (!pauseNodePoll()) return;
+                continue;
+            }
+            if (state.terminal()) {
+                if (cancelled || cancelRequested(attempt)) {
+                    String reason = "cancelled".equals(state.status()) ? TaskCancelService.CANCEL_REASON
+                            : TaskCancelService.CANCEL_REASON + "（节点已结束，状态：" + state.status() + "）";
+                    finish(id, TaskAttemptStatus.CANCELLED, null, "TASK_CANCELLED", reason);
+                } else if ("completed".equals(state.status()) && !cancelSent) {
+                    try {
+                        finishManagedResult(attempt, nodeClients.toolResult(attempt.getNodeId(), attempt.getToolName(), state.result()));
+                    } catch (RuntimeException e) {
+                        finish(id, TaskAttemptStatus.FAILED, null, "TOOL_FAILED", message(e));
+                    }
+                } else {
+                    finish(id, TaskAttemptStatus.FAILED, null, timeout ? "JOB_TIMEOUT" : "TOOL_FAILED",
+                            state.message() == null ? "节点任务结束：" + state.status() : state.message());
+                }
+                return;
+            }
+            if (!pauseNodePoll()) return;
+        }
+    }
+
+    private void finishManagedResult(TaskAttempt attempt, Object result) {
+        if (cancelRequested(attempt)) {
+            finish(attempt.getId(), TaskAttemptStatus.CANCELLED, null, "TASK_CANCELLED",
+                    TaskCancelService.CANCEL_REASON + "（节点工具已返回）");
+        } else {
+            finish(attempt.getId(), TaskAttemptStatus.SUCCEEDED, limit(serialize(result)), null, null, result);
+        }
+    }
+
+    private boolean cancelRequested(TaskAttempt attempt) {
+        return TaskCancelService.requested(cancellations.findTask(attempt.getTaskId()));
+    }
+
+    private void unconfirmed(TaskAttempt attempt, String reason) {
+        if (!"OUTCOME_UNKNOWN".equals(attempt.getErrorCode())) {
+            if (attempts.recordUnconfirmed(attempt.getId(), "OUTCOME_UNKNOWN", reason) > 0) {
+                attempt.setErrorCode("OUTCOME_UNKNOWN");
+                log.warn("{}: attempt={}, node={}", reason, attempt.getId(), attempt.getNodeId());
+            }
+        }
+    }
+
+    private static boolean pauseNodePoll() {
+        try {
+            Thread.sleep(1000);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -299,6 +447,11 @@ public class TaskDispatcher {
 
     /** 写入终态并汇总业务任务状态；返回 0 说明已被超时/取消处理，本次结果丢弃。 */
     private void finish(Long attemptId, String status, String resultPayload, String errorCode, String reason) {
+        finish(attemptId, status, resultPayload, errorCode, reason, null);
+    }
+
+    private void finish(Long attemptId, String status, String resultPayload, String errorCode, String reason,
+                        Object rawResult) {
         int updated = attempts.finishIfActive(attemptId, status, resultPayload, errorCode, limit(reason), Instant.now());
         if (updated == 0) {
             log.info("执行段已不在活动状态，忽略结果 attempt={}, status={}", attemptId, status);
@@ -309,6 +462,7 @@ public class TaskDispatcher {
             return;
         }
         if (TaskAttemptStatus.SUCCEEDED.equals(status)) {
+            candidateResults.ingestAttempt(attempt, rawResult);
             log.info("执行段成功 attempt={}, task={}, tool={}", attemptId, attempt.getTaskId(), attempt.getToolName());
         } else {
             log.warn("执行段失败 attempt={}, task={}, tool={}, errorCode={}, reason={}",

@@ -44,6 +44,39 @@ class TaskExecutorTest {
     }
 
     @Test
+    void deadlineResultReportsExecutingUntilWorkerExits() throws Exception {
+        try (SqliteTaskStore store = new SqliteTaskStore(directory.resolve("deadline-marker.sqlite"));
+             TaskExecutor executor = new TaskExecutor(store, null, 10, 1, Duration.ofMillis(300))) {
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            String id = executor.submit("owner", null, ignored -> Mono.fromCallable(() -> {
+                entered.countDown();
+                while (release.getCount() != 0) {
+                    try {
+                        release.await();
+                    } catch (InterruptedException ignoredInterrupt) {
+                        // Simulate a script which does not immediately stop on deadline.
+                    }
+                }
+                return McpAsyncResponse.result(McpSchema.CallToolResult.builder().build());
+            })).taskId();
+            try {
+                assertTrue(entered.await(2, TimeUnit.SECONDS));
+                var failed = await(store, id, "failed");
+                assertEquals(true, TaskResults.detailed(failed, executor.isExecuting(id)).meta().get("hunting/executing"));
+            } finally {
+                release.countDown();
+            }
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (executor.isExecuting(id) && System.nanoTime() < until) {
+                Thread.sleep(10);
+            }
+            assertFalse(executor.isExecuting(id));
+            assertEquals(false, TaskResults.detailed(store.get(id, "owner"), executor.isExecuting(id)).meta().get("hunting/executing"));
+        }
+    }
+
+    @Test
     void cooperativeDeadlineCheckRejectsToolThatSwallowsInterrupt() {
         try (SqliteTaskStore store = new SqliteTaskStore(directory.resolve("checkpoint.sqlite"));
              TaskExecutor executor = new TaskExecutor(store, null, 10, 1, Duration.ofMillis(150))) {

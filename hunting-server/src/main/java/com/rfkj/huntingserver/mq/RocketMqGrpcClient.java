@@ -70,7 +70,8 @@ public class RocketMqGrpcClient implements SmartLifecycle {
         try {
             created = provider.newPushConsumerBuilder().setClientConfiguration(configuration())
                     .setConsumerGroup(properties.getConsumerGroup())
-                    .setSubscriptionExpressions(Map.of(properties.getTopic(), new FilterExpression("*", FilterExpressionType.TAG)))
+                    .setSubscriptionExpressions(Map.of(properties.getTopic(),
+                            new FilterExpression(properties.subscriptionTags(), FilterExpressionType.TAG)))
                     .setConsumptionThreadCount(properties.getConsumptionThreadCount())
                     .setMessageListener(new HuntingMessageListener(handler)).build();
             synchronized (this) {

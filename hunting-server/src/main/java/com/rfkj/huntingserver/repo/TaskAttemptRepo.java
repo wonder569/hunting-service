@@ -34,6 +34,30 @@ public interface TaskAttemptRepo extends JpaRepository<TaskAttempt, Long>, JpaSp
 
     List<TaskAttempt> findByTaskIdOrderByIdAsc(String taskId);
 
+    /** No node invocation can have happened for QUEUED/SUBMITTED; markRunning is a CAS. */
+    @Modifying(flushAutomatically = true)
+    @Query("update TaskAttempt a set a.status = 'CANCELLED', a.errorCode = 'TASK_CANCELLED', "
+            + "a.reason = :reason, a.endedAt = :now where a.taskId = :taskId "
+            + "and a.status in ('QUEUED', 'SUBMITTED')")
+    int cancelNotStarted(@Param("taskId") String taskId, @Param("reason") String reason, @Param("now") Instant now);
+
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update TaskAttempt a set a.jobId = :jobId where a.id = :id and a.status = 'RUNNING' and a.jobId = :expected")
+    int bindNodeTask(@Param("id") Long id, @Param("expected") String expected, @Param("jobId") String jobId);
+
+    /** Persist the submission boundary before making any network request. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update TaskAttempt a set a.status = 'RUNNING', a.jobId = :submitting, "
+            + "a.startedAt = :now, a.lastPollAt = :now where a.id = :id and a.status = 'SUBMITTED'")
+    int markNodeSubmitting(@Param("id") Long id, @Param("submitting") String submitting, @Param("now") Instant now);
+
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update TaskAttempt a set a.errorCode = :code, a.reason = :reason where a.id = :id and a.status = 'RUNNING'")
+    int recordUnconfirmed(@Param("id") Long id, @Param("code") String code, @Param("reason") String reason);
+
     /**
      * 抢占排队执行段：只有仍是 QUEUED 时才绑定账号/节点并转入 SUBMITTED。
      * 条件更新保证同一执行段不会被重复派发。

@@ -75,6 +75,16 @@ public class McpClient {
 
     /** 按节点记录获取池化客户端；配置签名变化时自动重建。 */
     public McpSyncClient forNode(EdgeNode node) {
+        return entryForNode(node).client;
+    }
+
+    /** Existing authenticated transport for extension RPCs not exposed by McpSyncClient. */
+    HttpClientMcpTransport transportForNode(Integer nodeId) {
+        return entryForNode(nodes.findById(nodeId)
+                .orElseThrow(() -> new IllegalArgumentException("节点不存在：" + nodeId))).transport;
+    }
+
+    private Entry entryForNode(EdgeNode node) {
         Integer nodeId = node.getId();
         String nodeUrl = requireNodeUrl(node);
         String apiKey = requireApiKey(node);
@@ -83,20 +93,20 @@ public class McpClient {
 
         Entry existing = clients.get(nodeId);
         if (existing != null && existing.signature.equals(signature)) {
-            return existing.client;
+            return existing;
         }
         ReentrantLock lock = locks.computeIfAbsent(nodeId, k -> new ReentrantLock());
         lock.lock();
         try {
             existing = clients.get(nodeId);
             if (existing != null && existing.signature.equals(signature)) {
-                return existing.client;
+                return existing;
             }
             if (existing != null) {
                 log.info("节点 MCP 配置已变更，重建客户端 node={}", nodeId);
             }
-            McpSyncClient created = buildClient(nodeId, nodeUrl, apiKey, endpoint);
-            clients.put(nodeId, new Entry(created, signature));
+            Entry created = buildClient(nodeId, nodeUrl, apiKey, endpoint, signature);
+            clients.put(nodeId, created);
             return created;
         } finally {
             lock.unlock();
@@ -154,7 +164,7 @@ public class McpClient {
         throw new IllegalStateException("未找到可用节点：account=" + acc + ", channel=" + channel);
     }
 
-    private McpSyncClient buildClient(Integer nodeId, String nodeUrl, String apiKey, String endpoint) {
+    private Entry buildClient(Integer nodeId, String nodeUrl, String apiKey, String endpoint, String signature) {
         Duration connectTimeout = Duration.ofSeconds(Math.max(1, properties.getMcpInitializationTimeoutSeconds()));
         Duration requestTimeout = Duration.ofSeconds(Math.max(1, properties.getMcpRequestTimeoutSeconds()));
         try {
@@ -169,7 +179,7 @@ public class McpClient {
                     .roundTimeout(requestTimeout)
                     .build();
             log.info("MCP client 已创建 node={}, url={}", nodeId, nodeUrl);
-            return client;
+            return new Entry(client, transport, signature);
         } catch (RuntimeException e) {
             log.warn("创建节点 MCP 客户端失败 node={}, url={}: {}", nodeId, nodeUrl, describe(e));
             throw new IllegalStateException("创建节点 MCP 客户端失败：node=" + nodeId
@@ -219,13 +229,5 @@ public class McpClient {
     }
 
     /** 缓存项：客户端 + 建立时的配置签名，用于判断配置是否变更。 */
-    private static final class Entry {
-        final McpSyncClient client;
-        final String signature;
-
-        Entry(McpSyncClient client, String signature) {
-            this.client = client;
-            this.signature = signature;
-        }
-    }
+    private record Entry(McpSyncClient client, HttpClientMcpTransport transport, String signature) { }
 }

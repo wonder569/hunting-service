@@ -6,10 +6,13 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 
+import java.time.Instant;
+
 @Entity
-@Table(name = "t_task")
+@Table(name = "t_task", indexes = {@Index(name = "idx_task_fulfill", columnList = "task_type,task_status")})
 public class Task {
     // ID
     @Id
@@ -32,6 +35,8 @@ public class Task {
     private String source;
     private String eventId;
     // 任务结果
+    @Lob
+    @Column(name = "result_payload", columnDefinition = "LONGTEXT")
     private String resultPayload;
     // 任务类型
     private String taskType;
@@ -43,6 +48,45 @@ public class Task {
     private Integer foundCount;
     // 已经上传数量
     private Integer uploadedCount;
+
+    // ------------------------------------------------------------ 上游平台回传
+
+    /** 最后一次成功回调的状态：queued / hunting / completed / failed。 */
+    @Column(name = "callback_status", length = 16)
+    private String callbackStatus;
+
+    @Column(name = "callback_at")
+    private Instant callbackAt;
+
+    /** 最近一次回调失败原因；成功后清空。 */
+    @Lob
+    @Column(name = "callback_error", columnDefinition = "TEXT")
+    private String callbackError;
+
+    /** 平台下发 talent.hunting.cancelled 后置位，补齐任务不再处理该任务。 */
+    @Column(name = "cancel_requested", nullable = false)
+    private Boolean cancelRequested = false;
+
+    // ------------------------------------------------------------ 长任务补齐
+
+    /** 已执行的补齐轮次。 */
+    @Column(name = "fulfill_rounds", nullable = false)
+    private Integer fulfillRounds = 0;
+
+    @Column(name = "last_fulfill_at")
+    private Instant lastFulfillAt;
+
+    /** 下一轮补齐的退避秒数：有新增上传则重置，无新增则翻倍直至上限。 */
+    @Column(name = "fulfill_backoff_seconds", nullable = false)
+    private Integer fulfillBackoffSeconds = 300;
+
+    /** hunting_condition.metaData.taskEndTime；为空表示不设截止时间。 */
+    @Column(name = "task_end_time")
+    private Instant taskEndTime;
+
+    /** 最近一次匹配使用的降级级别（L1~L4），用于观测回传质量退化。 */
+    @Column(name = "last_match_level", length = 8)
+    private String lastMatchLevel;
 
     public Task() {
     }
@@ -173,5 +217,77 @@ public class Task {
 
     public void setUploadedCount(Integer uploadedCount) {
         this.uploadedCount = uploadedCount;
+    }
+
+    public String getCallbackStatus() {
+        return callbackStatus;
+    }
+
+    public void setCallbackStatus(String callbackStatus) {
+        this.callbackStatus = callbackStatus;
+    }
+
+    public Instant getCallbackAt() {
+        return callbackAt;
+    }
+
+    public void setCallbackAt(Instant callbackAt) {
+        this.callbackAt = callbackAt;
+    }
+
+    public String getCallbackError() {
+        return callbackError;
+    }
+
+    public void setCallbackError(String callbackError) {
+        this.callbackError = callbackError;
+    }
+
+    public Boolean getCancelRequested() {
+        return cancelRequested;
+    }
+
+    public void setCancelRequested(Boolean cancelRequested) {
+        this.cancelRequested = cancelRequested;
+    }
+
+    public Integer getFulfillRounds() {
+        return fulfillRounds;
+    }
+
+    public void setFulfillRounds(Integer fulfillRounds) {
+        this.fulfillRounds = fulfillRounds;
+    }
+
+    public Instant getLastFulfillAt() {
+        return lastFulfillAt;
+    }
+
+    public void setLastFulfillAt(Instant lastFulfillAt) {
+        this.lastFulfillAt = lastFulfillAt;
+    }
+
+    public Integer getFulfillBackoffSeconds() {
+        return fulfillBackoffSeconds;
+    }
+
+    public void setFulfillBackoffSeconds(Integer fulfillBackoffSeconds) {
+        this.fulfillBackoffSeconds = fulfillBackoffSeconds;
+    }
+
+    public Instant getTaskEndTime() {
+        return taskEndTime;
+    }
+
+    public void setTaskEndTime(Instant taskEndTime) {
+        this.taskEndTime = taskEndTime;
+    }
+
+    public String getLastMatchLevel() {
+        return lastMatchLevel;
+    }
+
+    public void setLastMatchLevel(String lastMatchLevel) {
+        this.lastMatchLevel = lastMatchLevel;
     }
 }
