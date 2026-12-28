@@ -65,8 +65,12 @@ public class RocketMqGrpcClient implements SmartLifecycle {
 
     /** 后台连接任务，可被测试同步调用。 */
     void connectOnce() {
-        if (!running) return;
+        synchronized (this) {
+            // 已连接时直接返回：PushConsumer 自身负责长连接与内部重连，重复 build 会泄漏旧实例的连接与线程。
+            if (!running || connected) return;
+        }
         PushConsumer created = null;
+        PushConsumer previous = null;
         try {
             created = provider.newPushConsumerBuilder().setClientConfiguration(configuration())
                     .setConsumerGroup(properties.getConsumerGroup())
@@ -76,9 +80,12 @@ public class RocketMqGrpcClient implements SmartLifecycle {
                     .setMessageListener(new HuntingMessageListener(handler)).build();
             synchronized (this) {
                 if (!running) { closeQuietly(created); return; }
+                previous = consumer;
                 consumer = created;
+                created = null;
                 connected = true;
             }
+            if (previous != null) closeQuietly(previous);
             if (lastError == null) {
                 log.info("RocketMQ gRPC 消费者已连接: endpoint={}, topic={}, group={}, threads={}",
                         properties.getEndpoints(), properties.getTopic(), properties.getConsumerGroup(),
@@ -90,6 +97,7 @@ public class RocketMqGrpcClient implements SmartLifecycle {
             lastError = null;
         } catch (Exception e) {
             // 连接失败只记录日志，不向上抛，避免 ApplicationContext 启动失败或重试调度被取消。
+            if (created != null) closeQuietly(created);
             String message = rootMessage(e);
             if (!message.equals(lastError)) {
                 log.warn("RocketMQ gRPC 连接失败，{} 秒后重试: {}", properties.getReconnectIntervalSeconds(), message);

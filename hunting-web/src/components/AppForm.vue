@@ -5,14 +5,15 @@
     :rules="rules"
     label-width="100px"
     class="app-form"
-    :inline="inline"
+    :class="{ 'app-form--grid': gridLayout }"
+    :inline="inline && !gridLayout"
   >
     <el-form-item
       v-for="item in formItems"
       :key="item.prop"
       :label="item.label"
       :prop="item.prop"
-      :style="{ width: item.wide ? '100%' : '250px' }"
+      :style="fieldStyle(item)"
     >
       <el-input
         v-if="item.type === 'input'"
@@ -68,7 +69,7 @@
         :disabled="item.disabled"
       />
     </el-form-item>
-    <el-form-item label-width="0" v-if="slots['btn']">
+    <el-form-item v-if="slots['btn']" label-width="0">
       <slot name="btn" :resetForm="resetForm" :submitForm="submitForm"></slot>
     </el-form-item>
   </el-form>
@@ -97,6 +98,14 @@ const props = defineProps<{
   inline?: boolean;
 }>();
 
+
+const gridLayout = computed(() => props.formItems.some((item) => item.col !== undefined || item.row === true));
+
+function fieldStyle(item: FormItem) {
+  if (!gridLayout.value) return { width: item.wide ? '100%' : '250px' };
+  const span = item.row || item.wide ? 24 : Math.min(24, Math.max(1, Math.trunc(item.col ?? 24)));
+  return { '--field-span': span, '--field-padding': span === 24 ? '0' : '12px' };
+}
 
 const formRef = ref<FormInstance>();
 const formDataInternal = reactive<Record<string, any>>({});
@@ -164,4 +173,27 @@ defineExpose({
 })
 
 </script>
+
+<style scoped>
+.app-form--grid {
+  display: grid;
+  container-type: inline-size;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  row-gap: 18px;
+}
+
+.app-form--grid > .el-form-item {
+  grid-column: span var(--field-span, 24);
+  min-width: 0;
+  margin: 0;
+  padding-inline-end: var(--field-padding, 0);
+}
+
+@container (max-width: 560px) {
+  .app-form--grid > .el-form-item {
+    grid-column: 1 / -1;
+    padding-inline-end: 0;
+  }
+}
+</style>
 

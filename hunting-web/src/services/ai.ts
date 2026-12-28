@@ -56,6 +56,17 @@ export function generateScript(
   return request.post('/ai/generate-script', data, { timeout: 180000 })
 }
 
+export interface AiRepairScriptForm {
+  goal: string
+  scriptContent: string
+  originalInput?: string
+  originalOutput?: string
+}
+
+export function repairScript(data: AiRepairScriptForm) {
+  return request.post<{ scriptContent: string }>('/ai/repair-script', data, { timeout: 180000 })
+}
+
 /** 仅探活：驱动节点执行 dom-probe 返回 DOM 快照。 */
 export function probeDom(data: AiProbeForm): Promise<AxiosResponse<AiProbeResult>> {
   return request.post('/ai/probe', data, { timeout: 130000 })

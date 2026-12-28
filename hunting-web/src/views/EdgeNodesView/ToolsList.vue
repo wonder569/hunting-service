@@ -63,6 +63,9 @@
             <el-option label="启用" value="Y" />
             <el-option label="停用" value="N" />
           </el-select>
+          <el-select v-model="groupFilter" clearable placeholder="分组" aria-label="筛选分组" style="width: 140px">
+            <el-option v-for="group in groovyScriptGroups" :key="group" :label="group" :value="group" />
+          </el-select>
           <el-button type="primary" @click="handleScriptQuery">查询</el-button>
           <el-button @click="handleScriptReset">重置</el-button>
           <el-button type="primary" plain @click="openCreate">新建工具脚本</el-button>
@@ -70,6 +73,7 @@
         </div>
         <el-table v-loading="scriptsLoading" :data="scripts" border stripe style="width: 100%">
           <el-table-column prop="title" label="脚本标题" min-width="180" />
+          <el-table-column prop="group" label="分组" width="110" />
           <el-table-column prop="version" label="版本" width="80" />
           <el-table-column label="状态" width="90">
             <template #default="{ row }">
@@ -82,9 +86,10 @@
             <template #default="{ row }">{{ shortMd5(row.md5) }}</template>
           </el-table-column>
           <el-table-column prop="description" label="描述" min-width="220" show-overflow-tooltip />
-          <el-table-column label="操作" width="190">
+          <el-table-column label="操作" width="250">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openEdit(row as GroovyScriptListItem)">编辑</el-button>
+              <el-button link type="primary" @click="openEdit(row.id)">编辑</el-button>
+              <el-button link type="primary" @click="openEdit(row.id, true)">AI 修复</el-button>
               <el-button link type="primary" @click="toggleScript(row as GroovyScriptListItem)">
                 {{ row.activated === 'Y' ? '停用' : '启用' }}
               </el-button>
@@ -109,10 +114,6 @@
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="960px" top="3vh" destroy-on-close>
       <div v-loading="dialogLoading">
-        <div class="muted script-hint">
-          脚本最后必须返回包含 name / description / inputSchema / handler 的 Map；name 是节点 MCP 工具名。
-          编辑器支持 Groovy 语法高亮、行号、括号匹配、搜索、折叠与 Tab 缩进。
-        </div>
         <AppForm ref="formRef" :form-items="formItems" :form-data="formData" />
         <div class="editor-label">Groovy 脚本 <span class="required">*</span></div>
         <GroovyCodeEditor
@@ -122,10 +123,55 @@
         />
       </div>
       <template #footer>
+        <el-button :disabled="dialogLoading || saving || !scriptContent.trim()" @click="openAiRepair">AI 修复</el-button>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitScript">
+        <el-button type="primary" :loading="saving" :disabled="dialogLoading" @click="submitScript">
           {{ editingId === null ? '创建' : '保存' }}
         </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="repairVisible"
+      title="AI 修复工具脚本"
+      width="min(860px, calc(100vw - 32px))"
+      top="4vh"
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="false"
+      @close="repairRun++"
+    >
+      <div class="ai-dialog-body">
+        <div class="muted script-hint">当前脚本和填写的上下文会发送给已配置的 AI 服务。请先脱敏，不要粘贴密钥、令牌或个人信息。</div>
+        <el-form label-position="top" size="small" :disabled="repairLoading">
+          <el-form-item label="调整目标" required>
+            <el-input v-model="repairGoal" type="textarea" :rows="3" maxlength="4000" placeholder="例如：接口返回空列表时返回空结果，不抛异常" />
+          </el-form-item>
+          <div class="repair-columns">
+            <el-form-item label="原始输入（选填）">
+              <el-input v-model="repairInput" type="textarea" :rows="3" maxlength="20000" placeholder="粘贴触发问题的参数或 JSON" />
+            </el-form-item>
+            <el-form-item label="原始输出（选填）">
+              <el-input v-model="repairOutput" type="textarea" :rows="3" maxlength="20000" placeholder="粘贴实际结果、报错或日志片段" />
+            </el-form-item>
+          </div>
+        </el-form>
+        <el-alert v-if="repairError" type="error" :closable="false" :title="repairError" show-icon />
+        <el-alert v-if="repairedScript === repairSource" type="info" :closable="false" title="AI 返回的脚本与原文相同。可调整目标后重试。" />
+        <template v-else-if="repairedScript">
+          <div class="muted script-hint">预览前后对照。回填只更新编辑器，保存后才会同步到节点。</div>
+          <div class="repair-columns">
+            <section><div>原始脚本</div><pre class="tool-schema" tabindex="0" aria-label="原始脚本">{{ repairSource }}</pre></section>
+            <section><div>修复建议</div><pre class="tool-schema" tabindex="0" aria-label="修复建议">{{ repairedScript }}</pre></section>
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="repairVisible = false">取消</el-button>
+        <el-button :type="canApplyRepair ? 'default' : 'primary'" :loading="repairLoading" :disabled="!repairGoal.trim()" @click="runAiRepair">
+          {{ repairedScript ? '重新修复' : '开始修复' }}
+        </el-button>
+        <el-button v-if="canApplyRepair" type="primary" @click="applyAiRepair">回填编辑器</el-button>
       </template>
     </el-dialog>
 
@@ -213,13 +259,14 @@ import {
   createGroovyScript,
   deleteGroovyScript,
   getGroovyScript,
+  groovyScriptGroups,
   queryGroovyScriptPage,
   toggleGroovyScript,
   updateGroovyScript,
   type GroovyScriptForm,
   type GroovyScriptListItem,
 } from '@/services/groovyScripts'
-import { probeAndGenerate, generateScript, type AiProbeAndGenerateForm } from '@/services/ai'
+import { probeAndGenerate, generateScript, repairScript, type AiProbeAndGenerateForm } from '@/services/ai'
 import { queryAccountPage, type Account } from '@/services/accounts'
 
 const props = defineProps<{ nodeInfo: Partial<EdgeNode> }>()
@@ -240,6 +287,7 @@ const scriptsLoading = ref(false)
 const scriptPageData = reactive<PageData>({ total: 0, pageIndex: 1, pageSize: 10 })
 const titleFilter = ref('')
 const activatedFilter = ref('')
+const groupFilter = ref('')
 
 const dialogVisible = ref(false)
 const dialogLoading = ref(false)
@@ -249,6 +297,23 @@ const formRef = ref()
 const formData = ref<GroovyScriptForm>(emptyForm())
 const scriptContent = ref('')
 const dialogTitle = computed(() => (editingId.value === null ? '新建工具脚本' : '编辑工具脚本'))
+
+const repairVisible = ref(false)
+const repairLoading = ref(false)
+const repairGoal = ref('')
+const repairInput = ref('')
+const repairOutput = ref('')
+const repairSource = ref('')
+const repairedScript = ref('')
+const repairError = ref('')
+const canApplyRepair = computed(() => !!repairedScript.value && repairedScript.value !== repairSource.value)
+let repairRun = 0
+let editRun = 0
+
+watch([repairGoal, repairInput, repairOutput], () => {
+  repairedScript.value = ''
+  repairError.value = ''
+})
 
 const aiDialogVisible = ref(false)
 const aiLoading = ref(false)
@@ -267,19 +332,28 @@ const accounts = ref<Account[]>([])
 const accountsLoading = ref(false)
 
 const formItems: FormItem[] = [
-  { prop: 'title', label: '脚本标题', type: 'input', required: true, placeholder: '例如：BOSS 关键词搜索' },
-  { prop: 'version', label: '版本号', type: 'input', required: true, placeholder: '1.0' },
+  { prop: 'title', label: '脚本标题', type: 'input', col: 16, required: true, placeholder: '例如：BOSS 关键词搜索' },
+  { prop: 'version', label: '版本号', type: 'input', col: 8, required: true, placeholder: '1.0' },
   {
     prop: 'activated',
     label: '状态',
     type: 'select',
+    col: 12,
     required: true,
     options: [
       { label: '启用', value: 'Y' },
       { label: '停用', value: 'N' },
     ],
   },
-  { prop: 'description', label: '描述', type: 'textarea', rows: 2, wide: true },
+  {
+    prop: 'group',
+    label: '分组',
+    type: 'select',
+    col: 12,
+    required: true,
+    options: groovyScriptGroups.map((group) => ({ label: group, value: group })),
+  },
+  { prop: 'description', label: '描述', type: 'textarea', rows: 2, row: true },
 ]
 
 function defaultScript() {
@@ -304,6 +378,7 @@ function emptyForm(): GroovyScriptForm {
   return {
     title: '',
     description: '',
+    group: '其他',
     version: '1.0',
     activated: 'Y',
   }
@@ -348,6 +423,7 @@ async function loadScripts(pageIndex = scriptPageData.pageIndex) {
     const res = await queryGroovyScriptPage({
       title: titleFilter.value || undefined,
       activated: activatedFilter.value || undefined,
+      group: groupFilter.value || undefined,
       pageIndex,
       pageSize: scriptPageData.pageSize,
     })
@@ -370,6 +446,7 @@ function handleScriptQuery() {
 function handleScriptReset() {
   titleFilter.value = ''
   activatedFilter.value = ''
+  groupFilter.value = ''
   scriptPageData.pageIndex = 1
   void loadScripts(1)
 }
@@ -386,6 +463,7 @@ function handleScriptSizeChange(size: number) {
 }
 
 function openCreate() {
+  editRun++
   editingId.value = null
   dialogLoading.value = false
   formData.value = emptyForm()
@@ -393,28 +471,82 @@ function openCreate() {
   dialogVisible.value = true
 }
 
-async function openEdit(row: GroovyScriptListItem) {
-  if (typeof row.id !== 'number') return
-  editingId.value = row.id
+async function openEdit(id: number, startRepair = false) {
+  if (typeof id !== 'number') return
+  const run = ++editRun
+  editingId.value = id
   formData.value = emptyForm()
   scriptContent.value = ''
   dialogVisible.value = true
   dialogLoading.value = true
   try {
-    const res = await getGroovyScript(row.id)
+    const res = await getGroovyScript(id)
+    if (run !== editRun || !dialogVisible.value) return
     formData.value = {
       title: res.data.title,
       description: res.data.description ?? '',
+      group: res.data.group,
       version: res.data.version ?? '1.0',
       activated: res.data.activated ?? 'Y',
     }
     scriptContent.value = res.data.scriptContent ?? ''
   } catch (error) {
+    if (run !== editRun || !dialogVisible.value) return
     dialogVisible.value = false
     ElMessage.error(getApiErrorMessage(error, '工具脚本详情加载失败'))
   } finally {
-    dialogLoading.value = false
+    if (run === editRun) dialogLoading.value = false
   }
+  if (run === editRun && startRepair && dialogVisible.value) openAiRepair()
+}
+
+function openAiRepair() {
+  if (!scriptContent.value.trim()) {
+    ElMessage.warning('先填写待修复的脚本正文')
+    return
+  }
+  repairRun++
+  repairSource.value = scriptContent.value
+  repairGoal.value = ''
+  repairInput.value = ''
+  repairOutput.value = ''
+  repairedScript.value = ''
+  repairError.value = ''
+  repairLoading.value = false
+  repairVisible.value = true
+}
+
+async function runAiRepair() {
+  const goal = repairGoal.value.trim()
+  if (!goal || repairLoading.value) return
+  const run = ++repairRun
+  repairLoading.value = true
+  repairedScript.value = ''
+  repairError.value = ''
+  try {
+    const { data } = await repairScript({
+      goal,
+      scriptContent: repairSource.value,
+      originalInput: repairInput.value || undefined,
+      originalOutput: repairOutput.value || undefined,
+    })
+    if (run === repairRun && repairVisible.value) repairedScript.value = data.scriptContent
+  } catch (error) {
+    if (run === repairRun && repairVisible.value) repairError.value = getApiErrorMessage(error, 'AI 修复失败')
+  } finally {
+    if (run === repairRun) repairLoading.value = false
+  }
+}
+
+function applyAiRepair() {
+  if (!dialogVisible.value || !canApplyRepair.value) return
+  if (scriptContent.value !== repairSource.value) {
+    repairError.value = '脚本已变更，请关闭修复窗口后基于当前内容重试。'
+    return
+  }
+  scriptContent.value = repairedScript.value
+  repairVisible.value = false
+  ElMessage.success('已回填编辑器，请审阅后手动保存')
 }
 
 async function submitScript() {
@@ -428,6 +560,7 @@ async function submitScript() {
   const payload: GroovyScriptForm = {
     title: form.title,
     description: form.description ?? '',
+    group: form.group,
     version: form.version ?? '1.0',
     activated: form.activated ?? 'Y',
     scriptContent: scriptContent.value,
@@ -549,13 +682,7 @@ async function runAiGenerate() {
         '生成完成',
         { confirmButtonText: '查看脚本', cancelButtonText: '稍后处理', type: 'success' },
       )
-      const listItem: GroovyScriptListItem = {
-        id: data.id,
-        title: data.title,
-        description: data.description,
-        activated: data.activated ?? 'N',
-      }
-      await openEdit(listItem)
+      await openEdit(data.id)
     } catch {
       // 用户选择「稍后处理」
     }
@@ -703,6 +830,21 @@ function formatTime(value?: string) {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+.repair-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+
+.repair-columns section {
+  min-width: 0;
+}
+
+.repair-columns .tool-schema {
+  margin-top: 4px;
+  white-space: pre;
 }
 
 .ai-dialog-body :deep(.el-form-item) {

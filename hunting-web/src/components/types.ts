@@ -15,6 +15,8 @@ export interface FormItem {
   
   placeholder?: string
   rows?: number
+  col?: number
+  row?: boolean
   wide?: boolean
   disabled?: boolean
 }

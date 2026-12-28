@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 节点工具脚本的管理与变更事件发布。
@@ -27,6 +28,8 @@ import java.util.Map;
  */
 @Service
 public class GroovyScriptService {
+
+    private static final Set<String> GROUPS = Set.of("智联", "前程无忧", "BOSS直聘", "系统工具", "其他");
 
     private final GroovyScriptRepo scripts;
     private final ApplicationEventPublisher events;
@@ -46,6 +49,10 @@ public class GroovyScriptService {
         String description = PageSupport.text(params, "description");
         String version = PageSupport.text(params, "version");
         String activated = PageSupport.text(params, "activated");
+        String group = PageSupport.text(params, "group");
+        if (group != null) {
+            requireGroup(group);
+        }
         Specification<GroovyScript> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             PageSupport.addLike(cb, predicates, root.get("title"), title);
@@ -53,6 +60,9 @@ public class GroovyScriptService {
             PageSupport.addLike(cb, predicates, root.get("version"), version);
             if (activated != null) {
                 predicates.add(cb.equal(root.get("activated"), activated.toUpperCase()));
+            }
+            if (group != null) {
+                predicates.add(cb.equal(root.get("group"), group));
             }
             return predicates.isEmpty() ? cb.conjunction() : cb.and(predicates.toArray(new Predicate[0]));
         };
@@ -86,6 +96,9 @@ public class GroovyScriptService {
             throw ApiException.badRequest("版本号不能超过 64 个字符");
         }
         GroovyScript script = new GroovyScript();
+        if (form.group() != null) {
+            script.setGroup(requireGroup(form.group()));
+        }
         script.setTitle(title);
         script.setDescription(normalizeDescription(form.description()));
         script.setVersion(version);
@@ -103,6 +116,9 @@ public class GroovyScriptService {
             throw ApiException.badRequest("工具脚本信息不能为空");
         }
         GroovyScript script = findById(id);
+        if (form.group() != null) {
+            script.setGroup(requireGroup(form.group()));
+        }
         if (form.title() != null) {
             String title = requireTitle(form.title());
             if (!title.equals(script.getTitle()) && scripts.existsByTitleAndIdNot(title, id)) {
@@ -182,6 +198,14 @@ public class GroovyScriptService {
             throw ApiException.badRequest("脚本描述不能超过 1000 个字符");
         }
         return description.isEmpty() ? null : description;
+    }
+
+    private static String requireGroup(String value) {
+        String group = value.trim();
+        if (!GROUPS.contains(group)) {
+            throw ApiException.badRequest("工具脚本分组无效");
+        }
+        return group;
     }
 
     private static String normalizeActivated(String value, String fallback) {

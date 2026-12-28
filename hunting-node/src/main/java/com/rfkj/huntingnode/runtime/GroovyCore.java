@@ -1,9 +1,11 @@
 package com.rfkj.huntingnode.runtime;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import groovy.lang.Binding;
 import groovy.lang.Closure;
 import groovy.lang.GroovyClassLoader;
 import groovy.lang.Script;
+import io.modelcontextprotocol.modern.McpSchema;
 import jakarta.annotation.PreDestroy;
 import org.codehaus.groovy.runtime.InvokerHelper;
 import org.slf4j.Logger;
@@ -14,6 +16,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>每次调用仍会新建一个脚本实例作为闭包的 owner，并注入本次的 browserManage/artifacts/tools/args/context/log，
  * 再把缓存的 handler {@code rehydrate} 到该实例上：闭包内按名字取变量时解析到本次调用的 Binding，
- * 因此并发调用之间不会串用参数或会话上下文。注入变量：browserManage、artifacts、args、context、log。</p>
+ * 因此并发调用之间不会串用参数或会话上下文。注入变量：browserManage、artifacts、args、tools、log。</p>
  *
  * <p>类加载器生命周期与工具注册表一致：工具被替换/移除/清空时关闭对应的 GroovyClassLoader，
  * 但会等该工具上正在执行的调用结束再关，避免热更新打断在途调用。编译失败时立即关闭加载器，
@@ -193,10 +196,65 @@ public class GroovyCore {
         binding.setVariable("browserManage", new BrowserManage(browserCore));
         binding.setVariable("artifacts", artifactManage);
         binding.setVariable("args", args);
-        binding.setVariable("context", context);
-        binding.setVariable("tools", context.get("tools"));
+        binding.setVariable("tools", new ToolFacade((GroovyToolDispatcher.Tools) context.get("tools")));
         binding.setVariable("log", log);
         return binding;
+    }
+
+    /**
+     * 脚本侧 tools 绑定：包装 {@link GroovyToolDispatcher.Tools}，调用后直接返回解析好的 JSON 对象
+     * （Map / List / 基本类型）；文本不是 JSON 时返回原始文本，多段内容（含产物链接等）时原样返回
+     * {@code CallToolResult} 以免丢失信息。
+     */
+    static final class ToolFacade {
+
+        private static final ObjectMapper MAPPER = new ObjectMapper();
+
+        private final GroovyToolDispatcher.Tools delegate;
+
+        ToolFacade(GroovyToolDispatcher.Tools delegate) {
+            this.delegate = delegate;
+        }
+
+        public Object call(String name) {
+            return call(name, Map.of());
+        }
+
+        @SuppressWarnings("unchecked")
+        public Object call(String name, Object args) {
+            if (delegate == null) {
+                throw new IllegalStateException("tools 不可用：当前调用没有工具调度上下文");
+            }
+            Map<String, Object> params;
+            if (args == null) {
+                params = Map.of();
+            } else if (args instanceof Map<?, ?> map) {
+                params = (Map<String, Object>) map;
+            } else if (args instanceof java.util.Collection<?> collection && collection.isEmpty()) {
+                // Groovy 中 [] 是空 ArrayList，按无参数处理
+                params = Map.of();
+            } else {
+                throw new IllegalArgumentException("tools.call 的第二个参数必须是 Map 或空列表，实际为: "
+                        + args.getClass().getSimpleName());
+            }
+            McpSchema.CallToolResult result = delegate.call(name, params);
+            List<McpSchema.Content> content = result.content();
+            if (content == null || content.isEmpty()) {
+                return null;
+            }
+            if (content.size() == 1 && content.get(0) instanceof McpSchema.TextContent textContent) {
+                String text = textContent.text();
+                if (text == null || text.isBlank()) {
+                    return null;
+                }
+                try {
+                    return MAPPER.readValue(text, Object.class);
+                } catch (Exception ignored) {
+                    return text;
+                }
+            }
+            return result;
+        }
     }
 
     @SuppressWarnings("unchecked")

@@ -2,7 +2,11 @@ import type { AxiosResponse } from 'axios'
 import request from '@/utils/request'
 import { toPageParams, type PageQuery, type PageResult } from '@/services/crud'
 
+export const groovyScriptGroups = ['智联', '前程无忧', 'BOSS直聘', '系统工具', '其他'] as const
+export type GroovyScriptGroup = (typeof groovyScriptGroups)[number]
+
 export interface GroovyScriptListItem {
+  group: GroovyScriptGroup
   id: number
   title: string
   description?: string | null
@@ -13,6 +17,7 @@ export interface GroovyScriptListItem {
 
 export interface GroovyScriptForm {
   title: string
+  group: GroovyScriptGroup
   description?: string
   version?: string
   activated?: string

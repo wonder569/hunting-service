@@ -8,10 +8,11 @@ public record GroovyScriptForm(Integer id,
                                String description,
                                String version,
                                String activated,
-                               String scriptContent) {
+                               String scriptContent,
+                               String group) {
 
     public static GroovyScriptForm of(GroovyScript script) {
         return new GroovyScriptForm(script.getId(), script.getTitle(), script.getDescription(),
-                script.getVersion(), script.getActivated(), script.getScriptContent());
+                script.getVersion(), script.getActivated(), script.getScriptContent(), script.getGroup());
     }
 }

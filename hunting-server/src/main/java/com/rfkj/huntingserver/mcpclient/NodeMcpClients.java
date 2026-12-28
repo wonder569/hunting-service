@@ -196,7 +196,7 @@ public class NodeMcpClients implements AutoCloseable {
     }
 
     public Object callTool(Integer nodeId, String toolName) {
-        return callTool(nodeId, toolName, Map.of());
+        return callTool(nodeId, toolName, Map.of("msg", "节点健康检查"));
     }
 
     public Object callToolOnNode(String nodeName, String toolName, Map<String, Object> arguments) {
@@ -296,11 +296,11 @@ public class NodeMcpClients implements AutoCloseable {
         }
         Map<String, String> promptArguments = new LinkedHashMap<>();
         if (arguments != null) {
-            arguments.forEach((key, value) -> {
-                if (key != null && value != null) {
-                    promptArguments.put(key, String.valueOf(value));
+            for (Map.Entry<String, Object> entry : arguments.entrySet()) {
+                if(entry.getValue() != null && entry.getKey() != null) {
+                    promptArguments.put(entry.getKey(), entry.getValue().toString());
                 }
-            });
+            }
         }
         try {
             return client.prompt(name.trim()).arguments(promptArguments).get();

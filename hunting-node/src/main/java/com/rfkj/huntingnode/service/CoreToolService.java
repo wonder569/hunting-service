@@ -14,8 +14,9 @@ import org.springframework.stereotype.Service;
 public class CoreToolService {
 
     @Tool(name = "health-check", description = "节点健康检查：MCP 服务可用时返回 OK")
-    public String healthCheck() {
-        return "OK";
+    public String healthCheck(String msg) {
+
+        return "is test Ok! the input string is " + msg;
     }
 
 

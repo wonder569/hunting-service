@@ -7,15 +7,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
 
 /**
  * 把节点产物上传到 hunting-server 的通用产物接口，换回一个比节点进程活得久的 HTTP 地址。
@@ -44,14 +45,16 @@ public class ArtifactUploader {
     @Value("${hunting.artifacts.upload.read-timeout-ms:20000}")
     private int readTimeoutMs = 20000;
 
-    private RestTemplate restTemplate;
+    private RestClient restClient;
 
     @PostConstruct
-    void initRestTemplate() {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Math.max(100, connectTimeoutMs));
-        factory.setReadTimeout(Math.max(100, readTimeoutMs));
-        this.restTemplate = new RestTemplate(factory);
+    void initRestClient() {
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(Math.max(100, connectTimeoutMs)))
+                .build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
+        factory.setReadTimeout(Duration.ofMillis(Math.max(100, readTimeoutMs)));
+        this.restClient = RestClient.builder().requestFactory(factory).build();
     }
 
     /** 服务端返回的产物地址与元数据。 */
@@ -78,8 +81,8 @@ public class ArtifactUploader {
         if (content == null || content.length == 0) {
             throw new IllegalArgumentException("上传产物内容不能为空");
         }
-        if (restTemplate == null) {
-            initRestTemplate();
+        if (restClient == null) {
+            initRestClient();
         }
         try {
             MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
@@ -93,10 +96,12 @@ public class ArtifactUploader {
             if (purpose != null && !purpose.isBlank()) {
                 parts.add("purpose", purpose);
             }
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-            ResponseEntity<String> response =
-                    restTemplate.postForEntity(uploadUrl, new HttpEntity<>(parts, headers), String.class);
+            ResponseEntity<String> response = restClient.post()
+                    .uri(uploadUrl)
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(parts)
+                    .retrieve()
+                    .toEntity(String.class);
             if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
                 log.warn("产物上传返回非成功状态: url={}, status={}", uploadUrl, response.getStatusCode());
                 return null;
@@ -131,7 +136,7 @@ public class ArtifactUploader {
         return root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
     }
 
-    /** 带文件名的字节资源：RestTemplate 靠 getFilename() 生成 multipart 的 filename 部分。 */
+    /** 带文件名的字节资源：RestClient 靠 getFilename() 生成 multipart 的 filename 部分。 */
     private static final class NamedByteArrayResource extends ByteArrayResource {
 
         private final String fileName;

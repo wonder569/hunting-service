@@ -8,10 +8,11 @@ public record GroovyScriptListItem(Integer id,
                                    String description,
                                    String md5,
                                    String version,
-                                   String activated) {
+                                   String activated,
+                                   String group) {
 
     public static GroovyScriptListItem of(GroovyScript script) {
         return new GroovyScriptListItem(script.getId(), script.getTitle(), script.getDescription(),
-                script.getMd5(), script.getVersion(), script.getActivated());
+                script.getMd5(), script.getVersion(), script.getActivated(), script.getGroup());
     }
 }

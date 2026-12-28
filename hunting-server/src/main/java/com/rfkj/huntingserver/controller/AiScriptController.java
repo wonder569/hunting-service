@@ -2,6 +2,7 @@ package com.rfkj.huntingserver.controller;
 
 import com.rfkj.huntingserver.dto.AiGenerateScriptForm;
 import com.rfkj.huntingserver.dto.AiGenerateScriptResult;
+import com.rfkj.huntingserver.dto.AiRepairScriptForm;
 import com.rfkj.huntingserver.service.AiScriptGenerateService;
 import com.rfkj.huntingserver.service.DomProbeService;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,6 +28,11 @@ public class AiScriptController {
     @PostMapping("/generate-script")
     public AiGenerateScriptResult generate(@RequestBody AiGenerateScriptForm form) {
         return generateService.generate(form);
+    }
+
+    @PostMapping("/repair-script")
+    public Map<String, String> repair(@RequestBody AiRepairScriptForm form) {
+        return Map.of("scriptContent", generateService.repair(form));
     }
 
     /** 探活：驱动节点执行 dom-probe，返回精简 DOM 快照。 */
