@@ -50,7 +50,11 @@ return [
                 const name = normalize(info?.querySelector('.name')?.textContent);
                 if (!name || !card.getClientRects().length) return [];
 
-                const resumeId = normalize(card.getAttribute('data-resume-id'));
+                const explicit = normalize(card.getAttribute('data-resume-id'));
+                const markers = [...card.querySelectorAll('.no_interested_div[id^="no_interested_"]')];
+                const suffix = markers.length === 1 ? /^no_interested_([0-9]+)$/.exec(markers[0].id)?.[1] : null;
+                if (markers.length && (!suffix || (explicit && explicit !== suffix))) return [];
+                const resumeId = explicit || suffix;
                 const signature = normalize(card.querySelector('.info_content')?.innerText);
                 const key = resumeId ? 'rid:' + resumeId
                     : signature && signature !== name ? 'text:' + signature : null;

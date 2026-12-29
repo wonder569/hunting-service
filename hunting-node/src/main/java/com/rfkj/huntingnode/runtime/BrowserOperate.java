@@ -871,13 +871,55 @@ public class BrowserOperate {
         });
     }
 
+    public void clickInParent(String innerSelector, String outSelector, String targetSelector) {
+        requireSelector(innerSelector);
+        requireSelector(outSelector);
+        requireSelector(targetSelector);
+        ChromeBrowser p = page();
+        String locateTarget = """
+                (() => {
+                  const anchors = document.querySelectorAll(%s);
+                  if (anchors.length !== 1) return null;
+                  const parent = anchors[0].parentElement?.closest(%s);
+                  const targets = parent?.querySelectorAll(%s);
+                  if (targets?.length !== 1) return null;
+                  const target = targets[0];
+                  const rect = target.getBoundingClientRect();
+                  const style = window.getComputedStyle(target);
+                  return rect.width > 0 && rect.height > 0 && style.visibility === 'visible' ? target : null;
+                })()
+                """.formatted(jsString(innerSelector), jsString(outSelector), jsString(targetSelector));
+        String objectId = p.evaluateObjectId(locateTarget);
+        if (objectId == null) {
+            throw new BrowserElementNotFoundException("无法在最近的匹配父元素内唯一定位可见目标: innerSelector="
+                    + innerSelector + ", outSelector=" + outSelector + ", targetSelector=" + targetSelector);
+        }
+        try {
+            clickObjectId(p, objectId, 0, locateTarget);
+        } finally {
+            p.releaseObject(objectId);
+        }
+    }
+
     /** 在已取到的可见元素上执行拟人点击：滚动入视口 → 曲线移动 → 随机落点 → 按住抬起。 */
     private void clickObjectId(ChromeBrowser p, String objectId, long timeoutSeconds) {
+        clickObjectId(p, objectId, timeoutSeconds, null);
+    }
+
+    private void clickObjectId(ChromeBrowser p, String objectId, long timeoutSeconds, String locateTarget) {
         human.pauseBeforeAction();
         scrollIntoViewHuman(p, objectId, timeoutSeconds);
         double[] target = clickTarget(p, objectId);
         humanMoveTo(p, target[0], target[1]);
         human.pauseBeforeClick();
+        // 虚拟列表可能在滚动或移动期间复用节点，点击前重新核对归属与落点。
+        if (locateTarget != null && !Boolean.TRUE.equals(p.callFunction(objectId, """
+                function (x, y) {
+                  return this === %s && this.contains(document.elementFromPoint(x, y));
+                }
+                """.formatted(locateTarget), target[0], target[1]))) {
+            throw new BrowserElementNotFoundException("点击前目标已变化或被遮挡");
+        }
         p.dispatchMouseClick(target[0], target[1], human.clickHoldMs());
     }
 
