@@ -137,6 +137,7 @@ class TasksHttpTest {
         Map<String, Object> discovered = result(rpc("server/discover", Map.of(), CAPABILITIES));
         Map<String, Object> capabilities = object(discovered.get("capabilities"));
         assertEquals(Map.of(), object(capabilities.get("extensions")).get(TaskResults.EXTENSION));
+        assertEquals(Map.of(), object(capabilities.get("extensions")).get("io.rfkj.hunting/task-submission"));
         assertTrue(capabilities.containsKey("tools"));
         assertTrue(capabilities.containsKey("resources"));
         List<?> tools = assertInstanceOf(List.class, result(rpc("tools/list", Map.of(), CAPABILITIES)).get("tools"));
@@ -158,6 +159,22 @@ class TasksHttpTest {
         Map<String, Object> output = object(completed.get("result"));
         assertEquals("HTTP echo round trip", object(((List<?>) output.get("content")).getFirst()).get("text"));
         assertNotEquals(Boolean.TRUE, output.get("isError"));
+    }
+
+    @Test
+    void httpSubmissionKeyIsForwardedAndFirstArgumentsWin() throws Exception {
+        Map<String, Object> meta = Map.of(TaskToolsFeature.SUBMISSION_KEY, "http-echo-submission");
+        Map<String, Object> first = result(rpc("tools/call", Map.of("name", ECHO, "_meta", meta,
+                "arguments", Map.of("message", "first")), CAPABILITIES));
+        Map<String, Object> duplicate = result(rpc("tools/call", Map.of("name", ECHO, "_meta", meta,
+                "arguments", Map.of("message", "duplicate")), CAPABILITIES));
+        String taskId = assertInstanceOf(String.class, first.get("taskId"));
+        assertEquals("task", duplicate.get("resultType"));
+        assertEquals(taskId, duplicate.get("taskId"));
+        assertEquals(taskId, result(rpc("hunting/tasks/find-submission",
+                Map.of("submissionKey", "http-echo-submission"), CAPABILITIES)).get("taskId"));
+        Map<String, Object> output = object(awaitCompleted(taskId).get("result"));
+        assertEquals("first", object(((List<?>) output.get("content")).getFirst()).get("text"));
     }
 
     @Test
@@ -225,8 +242,13 @@ class TasksHttpTest {
     private static HttpResponse<String> send(String method, Map<String, Object> params,
             Map<String, Object> capabilities, String token, String methodHeader, String nameHeader) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>(params);
-        body.put("_meta", Map.of(McpSchema.MetaKeys.PROTOCOL_VERSION, McpSchema.LATEST_PROTOCOL_VERSION,
-                McpSchema.MetaKeys.CLIENT_CAPABILITIES, capabilities));
+        Map<String, Object> meta = new LinkedHashMap<>();
+        if (params.get("_meta") instanceof Map<?, ?> extra) {
+            extra.forEach((key, value) -> meta.put((String) key, value));
+        }
+        meta.put(McpSchema.MetaKeys.PROTOCOL_VERSION, McpSchema.LATEST_PROTOCOL_VERSION);
+        meta.put(McpSchema.MetaKeys.CLIENT_CAPABILITIES, capabilities);
+        body.put("_meta", meta);
         int id = IDS.incrementAndGet();
         HttpRequest.Builder request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")

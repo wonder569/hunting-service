@@ -58,8 +58,9 @@ public class GroovyToolManager {
 
     /** scriptId -> 当前注册的工具名 */
     private final Map<String, String> scriptTools = new ConcurrentHashMap<>();
-    /** scriptId -> md5，用于轮询时跳过未变更脚本 */
-    private final Map<String, String> scriptMd5s = new ConcurrentHashMap<>();
+    private record ScriptRevision(String md5, String title) {}
+
+    private final Map<String, ScriptRevision> scriptRevisions = new HashMap<>();
 
     @Value("${hunting.tools.source.enabled:true}")
     private boolean pullEnabled = true;
@@ -115,7 +116,7 @@ public class GroovyToolManager {
         }
     }
 
-    /** 定时兜底拉取，仅在脚本 md5 变化时重新编译注册。 */
+    /** 定时兜底拉取，跳过正文和标题均未变化的脚本。 */
     @org.springframework.scheduling.annotation.Scheduled(
             fixedDelayString = "${hunting.tools.poll.interval-ms:30000}",
             initialDelayString = "${hunting.tools.poll.interval-ms:30000}")
@@ -187,20 +188,19 @@ public class GroovyToolManager {
             throw new IllegalArgumentException("Groovy 脚本正文不能为空");
         }
         String id = String.valueOf(script.id());
-        if (script.md5() != null && script.md5().equals(scriptMd5s.get(id))) {
+        ScriptRevision revision = new ScriptRevision(script.md5(), script.title());
+        if (script.md5() != null && revision.equals(scriptRevisions.get(id))) {
             return;
         }
         // 编译失败直接抛出，旧工具与旧映射保持不变
         String newName = groovyCore.compileAndRegister(script.scriptContent());
         String oldName = scriptTools.put(id, newName);
-        if (script.md5() != null) {
-            scriptMd5s.put(id, script.md5());
-        }
         if (oldName != null && !oldName.equals(newName) && !scriptTools.containsValue(oldName)) {
             groovyCore.remove(oldName);
             removeMcpTool(oldName);
         }
-        registerTool(newName);
+        registerTool(newName, script.title());
+        scriptRevisions.put(id, revision);
         log.info("Groovy 工具已注册/更新 scriptId={}, name={}", script.id(), newName);
     }
 
@@ -211,17 +211,18 @@ public class GroovyToolManager {
 
     private void removeScriptInternal(String id) {
         String name = scriptTools.remove(id);
-        scriptMd5s.remove(id);
+        scriptRevisions.remove(id);
         if (name == null || scriptTools.containsValue(name)) return;
         groovyCore.remove(name);
         removeMcpTool(name);
         log.info("Groovy 工具已移除 scriptId={}, name={}", id, name);
     }
 
-    private void registerTool(String toolName) {
+    private void registerTool(String toolName, String title) {
         GroovyCore.CompiledTool compiled = groovyCore.requireTool(toolName);
         // 直接按脚本顶层定义构造现代 Tool，handler 自己接管，否则产物只能被序列化成 JSON 文本。
         McpSchema.Tool tool = McpSchema.Tool.builder(compiled.name, compiled.inputSchema)
+                .title(title)
                 .description(compiled.description == null ? "" : compiled.description)
                 .build();
         McpSyncTool syncTool = McpSyncTool.of(tool,

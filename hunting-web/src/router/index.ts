@@ -52,6 +52,11 @@ const routes = [
                 meta: { title: '系统用户', resource: 'users' },
                 component: () => import('@/views/UsersView.vue'),
             },
+            {
+                path: 'operate-descript',
+                meta: { title: '使用说明', resource: 'operate-descript' },
+                component: () => import('@/views/OperateDescript.vue'),
+            },
         ]
     },
 ]

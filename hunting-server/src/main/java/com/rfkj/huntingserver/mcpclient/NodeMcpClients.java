@@ -84,14 +84,22 @@ public class NodeMcpClients implements AutoCloseable {
      * @throws IllegalStateException  工具明确返回错误，结果已知
      */
     public Object callToolForAccount(Integer accountId, String toolName, Map<String, Object> arguments) {
+        return callToolForAccount(null, accountId, toolName, arguments);
+    }
+
+    public Object callToolForAccount(Integer expectedNodeId, Integer accountId, String toolName,
+                                     Map<String, Object> arguments) {
         Account account = requireAccount(accountId);
         String tool = requireToolName(toolName);
         Channel channel = requireChannel(account);
         Integer nodeId = account.getRelateEdgeNode();
+        if (expectedNodeId != null && !expectedNodeId.equals(nodeId)) {
+            throw new IllegalStateException("调度后账号绑定的节点发生变更");
+        }
         Map<String, Object> args = withAccountArguments(account, channel, arguments);
         McpSyncClient client;
         try {
-            client = mcpClient.getClient(account.getAccountNumber().trim(), channel.getChannelUrl().trim());
+            client = mcpClient.forNode(nodeId);
         } catch (RuntimeException e) {
             // 连接建立/初始化失败同样属于传输问题：结果未知，允许调度器重试
             throw new NodeTransportException("连接节点 MCP 失败：node=" + nodeId + ", " + describe(e), e);
@@ -104,13 +112,34 @@ public class NodeMcpClients implements AutoCloseable {
 
     /** Submit only through the node selected for this attempt; never infer task IDs from jobKey. */
     public NodeTask submitTask(Integer nodeId, Integer accountId, String toolName, Map<String, Object> arguments) {
+        return submitTask(nodeId, accountId, toolName, arguments, null);
+    }
+
+    /** Read-only recovery: never create a task if the original submission is absent. */
+    public NodeTask findSubmittedTask(Integer nodeId, String key) {
+        var reply = taskRpc(nodeId, "hunting/tasks/find-submission", null, Map.of("submissionKey", key));
+        String taskId = reply.path("taskId").asText("");
+        if (taskId.isBlank() || taskId.length() > 64) {
+            throw new NodeTransportException("节点尚未确认此提交", null);
+        }
+        return new NodeTask(taskId, null);
+    }
+
+    public boolean supportsIdempotentSubmission(Integer nodeId) {
+        var capabilities = mcpClient.forNode(nodeId).discover().capabilities();
+        return capabilities != null && capabilities.extensions() != null
+                && capabilities.extensions().containsKey("io.rfkj.hunting/task-submission");
+    }
+
+    public NodeTask submitTask(Integer nodeId, Integer accountId, String toolName,
+                               Map<String, Object> arguments, String submissionKey) {
         Account account = requireAccount(accountId);
         if (!nodeId.equals(account.getRelateEdgeNode())) {
             throw new IllegalStateException("调度后账号绑定的节点发生变更");
         }
         String tool = requireToolName(toolName);
         Map<String, Object> args = withAccountArguments(account, requireChannel(account), arguments);
-        var reply = taskRpc(nodeId, "tools/call", tool, Map.of("name", tool, "arguments", args));
+        var reply = taskRpc(nodeId, "tools/call", tool, Map.of("name", tool, "arguments", args), submissionKey);
         if ("task".equals(reply.path("resultType").asText())) {
             String taskId = reply.path("taskId").asText("");
             if (taskId.isBlank() || taskId.length() > 64) {
@@ -159,13 +188,22 @@ public class NodeMcpClients implements AutoCloseable {
     }
 
     private JsonNode taskRpc(Integer nodeId, String method, String name, Map<String, Object> params) {
+        return taskRpc(nodeId, method, name, params, null);
+    }
+
+    private JsonNode taskRpc(Integer nodeId, String method, String name, Map<String, Object> params, String submissionKey) {
         String version = McpSchema.LATEST_PROTOCOL_VERSION;
         String id = UUID.randomUUID().toString();
         Map<String, Object> body = new LinkedHashMap<>(params);
-        body.put("_meta", Map.of(McpSchema.MetaKeys.PROTOCOL_VERSION, version,
-                McpSchema.MetaKeys.CLIENT_CAPABILITIES, Map.of("extensions", Map.of(TASKS_EXTENSION, Map.of()))));
-        var request = McpTransportRequest.builder(new JsonRpc.JSONRPCRequest(method, id, body), version)
-                .name(name).roundTimeout(TASK_RPC_TIMEOUT).build();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put(McpSchema.MetaKeys.PROTOCOL_VERSION, version);
+        meta.put(McpSchema.MetaKeys.CLIENT_CAPABILITIES, Map.of("extensions", Map.of(TASKS_EXTENSION, Map.of())));
+        if (submissionKey != null) meta.put("hunting/submissionKey", submissionKey);
+        body.put("_meta", meta);
+        var builder = McpTransportRequest.builder(new JsonRpc.JSONRPCRequest(method, id, body), version)
+                .roundTimeout(TASK_RPC_TIMEOUT);
+        if (name != null) builder.name(name);
+        var request = builder.build();
         JsonRpc.JSONRPCResponse response;
         try {
             response = mcpClient.transportForNode(nodeId).exchange(request)

@@ -3,6 +3,7 @@ package com.rfkj.huntingnode.tasks.protocol;
 import com.rfkj.huntingnode.tasks.execution.TaskExecutor;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
+import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.server.McpAsyncResponse;
 import io.modelcontextprotocol.modern.server.McpFeature;
@@ -17,6 +18,8 @@ import java.util.Map;
 import java.util.Set;
 
 public final class TaskToolsFeature implements McpFeature {
+    public static final String SUBMISSION_KEY = "hunting/submissionKey";
+
     private final ToolsFeature delegate;
     private final McpSyncToolRepository repository;
     private final McpJsonMapper mapper;
@@ -55,15 +58,42 @@ public final class TaskToolsFeature implements McpFeature {
 
     @Override
     public Mono<? extends McpAsyncResponse<? extends McpSchema.Result>> handle(McpRequestContext context, Object params) {
-        if (!"tools/call".equals(context.method()) || !(params instanceof Map<?, ?> raw)
-                || !(raw.get("name") instanceof String name) || "health-check".equals(name)
-                || !(tools.contains("*") || tools.contains(name)) || !TasksFeature.supported(context)
-                || context.isRetry()) {
+        if (!"tools/call".equals(context.method())) {
             return delegate.handle(context, params);
+        }
+        String key = null;
+        if (context.meta().containsKey(SUBMISSION_KEY)) {
+            if (!(context.meta().get(SUBMISSION_KEY) instanceof String value) || value.isBlank() || value.length() > 128) {
+                return Mono.error(McpException.invalidParams(SUBMISSION_KEY + " must be a non-blank string of at most 128 characters"));
+            }
+            key = value;
+            if (context.isRetry()) {
+                return Mono.error(McpException.invalidParams(SUBMISSION_KEY + " is only valid on initial tools/call"));
+            }
+            TasksFeature.requireSupport(context);
+        }
+        if (!(params instanceof Map<?, ?> raw) || !(raw.get("name") instanceof String name)
+                || (key != null && name.isBlank())) {
+            return key == null ? delegate.handle(context, params)
+                    : Mono.error(McpException.invalidParams("name must be a non-blank string"));
+        }
+        if ("health-check".equals(name) || !(tools.contains("*") || tools.contains(name))
+                || !TasksFeature.supported(context) || context.isRetry()) {
+            return key == null ? delegate.handle(context, params)
+                    : Mono.error(McpException.invalidParams(SUBMISSION_KEY + " requires a Tasks-wrapped tool"));
+        }
+        String owner = key == null ? null : TasksFeature.owner(context);
+        if (key != null) {
+            // The first request wins even if the tool is no longer in the repository.
+            TaskResults.TaskResult prior = executor.replaySubmission(owner, key);
+            if (prior != null) {
+                return Mono.just(McpAsyncResponse.result(prior));
+            }
         }
         McpSyncTool tool = repository.find(context, name);
         if (tool == null) {
-            return delegate.handle(context, params);
+            return key == null ? delegate.handle(context, params)
+                    : Mono.error(McpException.invalidParams("Unknown tool: " + name));
         }
         ToolsFeature snapshot = ToolsFeature.ofSync(new McpSyncToolRepository() {
             @Override
@@ -77,7 +107,9 @@ public final class TaskToolsFeature implements McpFeature {
         }, mapper, validator, listTtl, cacheScope);
         @SuppressWarnings("unchecked")
         Map<String, Object> original = mapper.convertValue(params, Map.class);
-        return Mono.fromCallable(() -> McpAsyncResponse.result(executor.submit(TasksFeature.owner(context), context,
+        String submissionKey = key;
+        return Mono.fromCallable(() -> McpAsyncResponse.result(executor.submit(
+                owner == null ? TasksFeature.owner(context) : owner, context, submissionKey,
                 continuation -> {
                     Map<String, Object> next = new LinkedHashMap<>(original);
                     next.putAll(continuation);

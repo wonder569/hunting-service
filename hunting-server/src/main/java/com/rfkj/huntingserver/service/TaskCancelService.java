@@ -13,6 +13,8 @@ import java.time.Instant;
 @Service
 public class TaskCancelService {
     public static final String CANCEL_REASON = "用户手动终止智能寻人";
+    public static final String TARGET_REACHED_REASON = "已达到目标数量";
+    public static final String EXPIRED_REASON = "任务到期，未达到目标数量";
     private final TaskRepo tasks;
     private final TaskAttemptRepo attempts;
 
@@ -59,6 +61,21 @@ public class TaskCancelService {
 
     public Task findTask(String taskId) {
         return tasks.findByTaskId(taskId);
+    }
+
+    /** Queue/dispatcher pre-start guard; only requested(task) authorizes user cancellation of running work. */
+    public static String notStartedStopReason(Task task, Instant now) {
+        if (!managed(task)) {
+            return null;
+        }
+        if (requested(task)) {
+            return CANCEL_REASON;
+        }
+        if (task.getTargetCount() != null && task.getTargetCount() > 0 && task.getUploadedCount() != null
+                && task.getUploadedCount() >= task.getTargetCount()) {
+            return TARGET_REACHED_REASON;
+        }
+        return task.getTaskEndTime() != null && !task.getTaskEndTime().isAfter(now) ? EXPIRED_REASON : null;
     }
 
     public static boolean requested(Task task) {

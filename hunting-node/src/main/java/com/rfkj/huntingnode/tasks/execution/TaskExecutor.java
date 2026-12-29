@@ -47,14 +47,42 @@ public final class TaskExecutor implements AutoCloseable {
         store.failInterrupted();
     }
 
-    public synchronized TaskResults.TaskResult submit(String owner, McpRequestContext context,
+    /** A replay does not reserve worker capacity. */
+    public TaskResults.TaskResult replaySubmission(String owner, String key) {
+        SqliteTaskStore.Submission prior = store.findSubmission(owner, key);
+        return prior == null ? null : submissionResult(prior);
+    }
+
+    public TaskResults.TaskResult submit(String owner, McpRequestContext context,
             Function<Map<String, Object>, Mono<? extends McpAsyncResponse<? extends McpSchema.Result>>> operation) {
+        return submit(owner, context, null, operation);
+    }
+
+    public synchronized TaskResults.TaskResult submit(String owner, McpRequestContext context, String key,
+            Function<Map<String, Object>, Mono<? extends McpAsyncResponse<? extends McpSchema.Result>>> operation) {
+        if (key != null) {
+            // Recheck under the submit lock: a concurrent call may have registered the key.
+            TaskResults.TaskResult prior = replaySubmission(owner, key);
+            if (prior != null) {
+                return prior;
+            }
+        }
         if (closed || !capacity.tryAcquire()) {
             throw new McpException(-32603, "Node task execution capacity unavailable");
         }
         SqliteTaskStore.Entry entry;
         try {
-            entry = store.create(owner, ttlMs, pollIntervalMs);
+            if (key == null) {
+                entry = store.create(owner, ttlMs, pollIntervalMs);
+            } else {
+                SqliteTaskStore.Submission submission = store.createOrGetSubmission(owner, key, ttlMs, pollIntervalMs);
+                if (!submission.created()) {
+                    TaskResults.TaskResult prior = submissionResult(submission);
+                    capacity.release();
+                    return prior;
+                }
+                entry = submission.task();
+            }
         } catch (RuntimeException e) {
             capacity.release();
             throw e;
@@ -74,6 +102,13 @@ public final class TaskExecutor implements AutoCloseable {
             throw e;
         }
         return TaskResults.created(entry);
+    }
+
+    private static TaskResults.TaskResult submissionResult(SqliteTaskStore.Submission submission) {
+        if (submission.task() == null) {
+            throw McpException.invalidParams("Task for hunting/submissionKey has expired");
+        }
+        return TaskResults.created(submission.task());
     }
 
     private void run(String taskId, String owner, McpRequestContext context,

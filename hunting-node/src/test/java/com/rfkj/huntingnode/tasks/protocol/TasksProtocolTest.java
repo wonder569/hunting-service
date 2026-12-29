@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -61,8 +62,12 @@ class TasksProtocolTest {
 
     @BeforeEach
     void setUp() {
+        startNode(8);
+    }
+
+    private void startNode(int concurrency) {
         store = new SqliteTaskStore(directory.resolve("protocol.sqlite"));
-        executor = new TaskExecutor(store, null, 10, 8, Duration.ofSeconds(20));
+        executor = new TaskExecutor(store, null, 10, concurrency, Duration.ofSeconds(20));
         tools = InMemorySyncToolRepository.builder().build();
         server = McpServer.builder()
                 .serverInfo(McpSchema.Implementation.builder("tasks-protocol-test", "1.0").build())
@@ -126,6 +131,123 @@ class TasksProtocolTest {
         assertOrdinaryResult(object(completed.get("result")), "hello");
         assertOrdinaryResult(result(call("echo", Map.of())), "hello");
         assertEquals(2, ordinaryCalls.get(), "Capabilities must not leak between requests");
+    }
+
+    @Test
+    void concurrentSubmissionsReturnOneTaskEvenAtCapacityAndAcrossRestart() throws Exception {
+        tearDown();
+        startNode(1);
+        AtomicInteger invocations = new AtomicInteger();
+        CountDownLatch releaseTool = new CountDownLatch(1);
+        addTool("keyed", (context, request) -> {
+            invocations.incrementAndGet();
+            try {
+                assertTrue(releaseTool.await(WAIT.toMillis(), TimeUnit.MILLISECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            return McpSyncResponse.result(text("done", false));
+        });
+        Map<String, Object> params = keyedParams("keyed", " stable-key ");
+        String taskId;
+        try (var callers = Executors.newFixedThreadPool(8)) {
+            CountDownLatch start = new CountDownLatch(1);
+            var calls = new ArrayList<java.util.concurrent.Future<JSONRPCResponse>>();
+            for (int i = 0; i < 8; i++) {
+                calls.add(callers.submit(() -> {
+                    start.await();
+                    return rpc("tools/call", params, TASK_CAPABILITIES);
+                }));
+            }
+            start.countDown();
+            taskId = taskId(result(calls.getFirst().get(WAIT.toMillis(), TimeUnit.MILLISECONDS)));
+            for (var call : calls) {
+                assertEquals(taskId, taskId(result(call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS))));
+            }
+            assertError(-32603, rpc("tools/call", keyedParams("keyed", "stable-key"), TASK_CAPABILITIES));
+        } finally {
+            releaseTool.countDown();
+        }
+        awaitStatus(taskId, "completed");
+        assertEquals(1, invocations.get());
+
+        tearDown();
+        startNode(8);
+        addTool("keyed", (context, request) -> {
+            invocations.incrementAndGet();
+            return McpSyncResponse.result(text("other owner", false));
+        });
+        Map<String, Object> replay = result(rpc("tools/call", keyedParams("removed-tool", " stable-key "),
+                TASK_CAPABILITIES));
+        assertEquals(taskId, taskId(replay));
+        assertEquals("completed", replay.get("status"));
+        assertEquals(1, invocations.get());
+        String otherTask = taskId(result(rpc("tools/call", params, TASK_CAPABILITIES, "owner-b",
+                McpHeaders.builder().header("Mcp-Name", "keyed").build())));
+        assertNotEquals(taskId, otherTask);
+        var otherResult = result(rpc("tools/call", params, TASK_CAPABILITIES, "owner-b",
+                McpHeaders.builder().header("Mcp-Name", "keyed").build()));
+        assertEquals(otherTask, taskId(otherResult));
+        assertError(-32602, rpc("tasks/get", taskParams(otherTask), TASK_CAPABILITIES));
+    }
+
+    @Test
+    void interruptedSubmissionsAreNotReplayedAndExpiredKeysStayReservedAfterPurge() {
+        // Simulate durable registration followed by interruption before the worker could finish.
+        String taskId = store.createOrGetSubmission(OWNER, "interrupted", null, 10).task().taskId();
+        store.createOrGetSubmission(OWNER, "expired", 0L, 10);
+        assertError(-32602, rpc("tools/call", keyedParams("keyed", "expired"), TASK_CAPABILITIES));
+        assertEquals(1, store.purgeExpired());
+        tearDown();
+        startNode(8);
+
+        AtomicInteger invocations = new AtomicInteger();
+        addTool("keyed", (context, request) -> {
+            invocations.incrementAndGet();
+            return McpSyncResponse.result(text("must not run", false));
+        });
+        Map<String, Object> replay = result(rpc("tools/call", keyedParams("keyed", "interrupted"), TASK_CAPABILITIES));
+        assertEquals(taskId, taskId(replay));
+        assertEquals("failed", replay.get("status"));
+        assertEquals("failed", get(taskId).get("status"));
+        assertError(-32602, rpc("tools/call", keyedParams("keyed", "expired"), TASK_CAPABILITIES));
+        assertEquals(0, invocations.get());
+    }
+
+    @Test
+    void submissionLookupIsReadOnlyAndOwnerScoped() {
+        String method = "hunting/tasks/find-submission";
+        Map<String, Object> params = Map.of("submissionKey", "stable");
+        assertError(-32602, rpc(method, params, TASK_CAPABILITIES, OWNER, McpHeaders.builder().build()));
+        var entry = store.createOrGetSubmission(OWNER, "stable", null, 10);
+        assertTrue(entry.created());
+        assertEquals(entry.task().taskId(), taskId(result(
+                rpc(method, params, TASK_CAPABILITIES, OWNER, McpHeaders.builder().build()))));
+        assertError(-32602, rpc(method, params, TASK_CAPABILITIES, "owner-b", McpHeaders.builder().build()));
+    }
+
+    @Test
+    void keyedCallsNeverFallThroughToSynchronousExecution() {
+        AtomicInteger invocations = new AtomicInteger();
+        McpSyncTool.Handler handler = (context, request) -> {
+            invocations.incrementAndGet();
+            return McpSyncResponse.result(text("sync", false));
+        };
+        addTool("health-check", handler);
+        addTool("echo", handler);
+        assertError(-32602, rpc("tools/call", keyedParams("health-check", "key"), TASK_CAPABILITIES));
+        assertError(-32021, rpc("tools/call", keyedParams("echo", "key"), Map.of()));
+        for (Object malformed : java.util.Arrays.asList(null, 123, "", "  ")) {
+            assertError(-32602, rpc("tools/call", keyedParams("echo", malformed), TASK_CAPABILITIES));
+        }
+        Map<String, Object> retry = new LinkedHashMap<>(keyedParams("echo", "key"));
+        retry.put("inputResponses", Map.of());
+        assertError(-32602, rpc("tools/call", retry, TASK_CAPABILITIES));
+        assertEquals(0, invocations.get());
+        assertOrdinaryResult(result(call("health-check", TASK_CAPABILITIES)), "sync");
+        assertOrdinaryResult(result(call("echo", Map.of())), "sync");
+        assertEquals(2, invocations.get());
     }
 
     @Test
@@ -358,6 +480,12 @@ class TasksProtocolTest {
         return rpc("tools/call", Map.of("name", name, "arguments", Map.of()), capabilities);
     }
 
+    private Map<String, Object> keyedParams(String name, Object key) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put(TaskToolsFeature.SUBMISSION_KEY, key);
+        return Map.of("name", name, "arguments", Map.of(), "_meta", meta);
+    }
+
     private JSONRPCResponse update(String taskId, Map<String, Object> responses) {
         return rpc("tasks/update", Map.of("taskId", taskId, "inputResponses", responses), INPUT_CAPABILITIES);
     }
@@ -376,8 +504,13 @@ class TasksProtocolTest {
     private JSONRPCResponse rpc(String method, Map<String, Object> params, Map<String, Object> capabilities,
                                 String owner, McpHeaders headers) {
         Map<String, Object> body = new LinkedHashMap<>(params);
-        body.put("_meta", Map.of(McpSchema.MetaKeys.PROTOCOL_VERSION, McpSchema.LATEST_PROTOCOL_VERSION,
-                McpSchema.MetaKeys.CLIENT_CAPABILITIES, capabilities));
+        Map<String, Object> meta = new LinkedHashMap<>();
+        if (params.get("_meta") instanceof Map<?, ?> extra) {
+            extra.forEach((key, value) -> meta.put((String) key, value));
+        }
+        meta.put(McpSchema.MetaKeys.PROTOCOL_VERSION, McpSchema.LATEST_PROTOCOL_VERSION);
+        meta.put(McpSchema.MetaKeys.CLIENT_CAPABILITIES, capabilities);
+        body.put("_meta", meta);
         int id = ids.incrementAndGet();
         McpTransportContext context = McpTransportContext.create(Map.of(
                 TasksFeature.OWNER_CONTEXT_KEY, owner, McpHeaders.TRANSPORT_CONTEXT_KEY, headers));

@@ -58,9 +58,12 @@ public class TaskQueueService {
         if (task == null) {
             throw ApiException.notFound("任务不存在：" + taskId);
         }
-        if (TaskCancelService.managed(task) && (Boolean.TRUE.equals(task.getCancelRequested())
-                || !("PENDING".equals(task.getTaskStatus()) || "RUNNING".equals(task.getTaskStatus())))) {
+        if (collectionStopped(task)) {
             throw ApiException.conflict("寻人任务已停止：" + taskId);
+        }
+        if (attempts.findByTaskIdOrderByIdAsc(taskId).stream()
+                .anyMatch(a -> TaskAttemptStatus.NEEDS_REVIEW.equals(a.getStatus()))) {
+            throw ApiException.conflict("请先核实本任务中结果未知的执行段");
         }
         if (request.channelId() == null) {
             throw ApiException.badRequest("channelId 不能为空");
@@ -105,7 +108,41 @@ public class TaskQueueService {
         attempt.setStatus(TaskAttemptStatus.QUEUED);
         attempt.setSubmitCount(0);
         attempt.setQueuedAt(Instant.now());
-        return attempts.save(attempt);
+        TaskAttempt saved = attempts.save(attempt);
+        if (!TaskCancelService.managed(task) && !"REJECT".equals(task.getTaskStatus())) {
+            task.setTaskStatus("RUNNING");
+        }
+        return saved;
+    }
+
+    public static boolean collectionStopped(Task task) {
+        return TaskCancelService.managed(task) && (TaskCancelService.notStartedStopReason(task, Instant.now()) != null
+                || !("PENDING".equals(task.getTaskStatus()) || "RUNNING".equals(task.getTaskStatus())));
+    }
+
+    @Transactional
+    public void stopNotStartedCollection(String taskId) {
+        if (collectionStopped(tasks.lockByTaskId(taskId))) {
+            attempts.stopNotStartedCollection(taskId, Instant.now());
+        }
+    }
+
+    @Transactional
+    public void resolveReview(Long id, String status, String reason) {
+        if (!List.of(TaskAttemptStatus.FAILED, TaskAttemptStatus.CANCELLED).contains(status == null ? "" : status)
+                || reason == null || reason.isBlank() || reason.length() > 1000) {
+            throw ApiException.badRequest("核实后只能结案为 FAILED 或 CANCELLED，并须填写不超过 1000 字的核实依据");
+        }
+        String taskId = findById(id).getTaskId();
+        var task = tasks.lockByTaskId(taskId);
+        if (attempts.resolveReview(id, status, reason.strip(), Instant.now()) == 0) {
+            throw ApiException.conflict("执行段不处于待核实状态");
+        }
+        if (TaskCancelService.requested(task)) {
+            var current = tasks.lockByTaskId(taskId);
+            current.setLastFulfillAt(null);
+        }
+        rollupTaskStatus(taskId);
     }
 
     @Transactional(readOnly = true)
@@ -167,16 +204,19 @@ public class TaskQueueService {
             return;
         }
         boolean pending = false;
+        boolean needsReview = false;
         boolean failed = false;
         for (TaskAttempt attempt : all) {
             String status = attempt.getStatus();
             if (TaskAttemptStatus.QUEUED.equals(status) || TaskAttemptStatus.ACTIVE.contains(status)) {
                 pending = true;
+            } else if (TaskAttemptStatus.NEEDS_REVIEW.equals(status)) {
+                needsReview = true;
             } else if (TaskAttemptStatus.FAILED.equals(status) || TaskAttemptStatus.CANCELLED.equals(status)) {
                 failed = true;
             }
         }
-        String status = pending ? "RUNNING" : (failed ? "FAILED" : "SUCCESS");
+        String status = needsReview ? TaskAttemptStatus.NEEDS_REVIEW : pending ? "RUNNING" : (failed ? "FAILED" : "SUCCESS");
         if (!status.equals(task.getTaskStatus())) {
             task.setTaskStatus(status);
             tasks.save(task);

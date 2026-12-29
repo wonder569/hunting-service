@@ -81,6 +81,39 @@ public class HuntingUpload {
     @Column(name = "updated_at")
     private Instant updatedAt;
 
+    @Column(name = "reconciliation_action", length = 24)
+    private String reconciliationAction;
+
+    @Column(name = "reconciled_by", length = 255)
+    private String reconciledBy;
+
+    @Column(name = "reconciled_at")
+    private Instant reconciledAt;
+
+    public String getReconciliationAction() {
+        return reconciliationAction;
+    }
+
+    public void setReconciliationAction(String reconciliationAction) {
+        this.reconciliationAction = reconciliationAction;
+    }
+
+    public String getReconciledBy() {
+        return reconciledBy;
+    }
+
+    public void setReconciledBy(String reconciledBy) {
+        this.reconciledBy = reconciledBy;
+    }
+
+    public Instant getReconciledAt() {
+        return reconciledAt;
+    }
+
+    public void setReconciledAt(Instant reconciledAt) {
+        this.reconciledAt = reconciledAt;
+    }
+
     public Long getId() {
         return id;
     }

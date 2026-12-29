@@ -63,6 +63,17 @@ public class Task {
     @Column(name = "callback_error", columnDefinition = "TEXT")
     private String callbackError;
 
+    /** 永久失败的回调目标状态；非空时暂停自动回调，等待人工重试。 */
+    @Column(name = "callback_blocked_status", length = 16)
+    private String callbackBlockedStatus;
+
+    @Column(name = "callback_blocked_reason", length = 255)
+    private String callbackBlockedReason;
+
+    /** 终态已送达，但人工对账确认了新增上传，需补报同一终态的计数。 */
+    @Column(name = "callback_refresh_pending", nullable = false)
+    private boolean callbackRefreshPending;
+
     /** 平台下发 talent.hunting.cancelled 后置位，补齐任务不再处理该任务。 */
     @Column(name = "cancel_requested", nullable = false)
     private Boolean cancelRequested = false;
@@ -241,6 +252,30 @@ public class Task {
 
     public void setCallbackError(String callbackError) {
         this.callbackError = callbackError;
+    }
+
+    public String getCallbackBlockedStatus() {
+        return callbackBlockedStatus;
+    }
+
+    public void setCallbackBlockedStatus(String callbackBlockedStatus) {
+        this.callbackBlockedStatus = callbackBlockedStatus;
+    }
+
+    public String getCallbackBlockedReason() {
+        return callbackBlockedReason;
+    }
+
+    public void setCallbackBlockedReason(String callbackBlockedReason) {
+        this.callbackBlockedReason = callbackBlockedReason;
+    }
+
+    public boolean isCallbackRefreshPending() {
+        return callbackRefreshPending;
+    }
+
+    public void setCallbackRefreshPending(boolean callbackRefreshPending) {
+        this.callbackRefreshPending = callbackRefreshPending;
     }
 
     public Boolean getCancelRequested() {

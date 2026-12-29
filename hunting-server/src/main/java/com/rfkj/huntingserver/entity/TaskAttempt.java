@@ -40,7 +40,7 @@ public class TaskAttempt {
     @Column(name = "status", length = 32, nullable = false)
     private String status;
     /**
-     * 节点作业幂等键。提交前即持久化，崩溃恢复时重复提交同一作业。
+     * 平台入队键，与节点任务 ID 及节点提交键无关。
      */
     @Column(name = "job_key", length = 128, unique = true)
     private String jobKey;

@@ -28,7 +28,7 @@ import java.util.Map;
 public class GroovyScriptValidator {
 
     /** 校验脚本正文，失败抛 400，错误消息带 Groovy 编译诊断的根因。 */
-    public void validate(String content) {
+    public ToolMetadata validate(String content) {
         if (content == null || content.isBlank()) {
             throw ApiException.badRequest("Groovy 脚本正文不能为空");
         }
@@ -37,7 +37,7 @@ public class GroovyScriptValidator {
             if (!Script.class.isAssignableFrom(type)) {
                 throw ApiException.badRequest("工具脚本必须是可执行的 Groovy 脚本（顶层返回工具定义），不能只有类定义");
             }
-            validateContract(type);
+            return validateContract(type);
         } catch (CompilationFailedException e) {
             throw ApiException.badRequest("Groovy 脚本编译失败：" + rootMessage(e));
         } catch (IOException e) {
@@ -51,7 +51,7 @@ public class GroovyScriptValidator {
      * 会抛出 NPE/类型错误，同样视为非法脚本（顶层应只做声明，副作用应放在 handler 内）。
      */
     @SuppressWarnings("unchecked")
-    private void validateContract(Class<?> scriptClass) {
+    private ToolMetadata validateContract(Class<?> scriptClass) {
         Binding binding = new Binding();
         binding.setVariable("browserManage", null);
         binding.setVariable("artifacts", null);
@@ -74,7 +74,9 @@ public class GroovyScriptValidator {
         if (name == null) {
             throw ApiException.badRequest("工具脚本缺少 name");
         }
-        if (map.get("description") == null) {
+        String title = str(map.get("title"));
+        Object description = map.get("description");
+        if (description == null) {
             throw ApiException.badRequest("工具脚本缺少 description");
         }
         Object schema = map.get("inputSchema");
@@ -87,7 +89,10 @@ public class GroovyScriptValidator {
         if (!(map.get("handler") instanceof Closure<?>)) {
             throw ApiException.badRequest("工具脚本缺少 handler 闭包");
         }
+        return new ToolMetadata(title == null ? name : title, str(description));
     }
+
+    public record ToolMetadata(String title, String description) {}
 
     private static String str(Object value) {
         if (value == null) return null;

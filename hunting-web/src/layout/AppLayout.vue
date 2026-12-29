@@ -125,6 +125,7 @@ const menuItems = [
   { label: '任务管理', to: '/tasks', icon: List },
   { label: '定时任务', to: '/scheduled-tasks', icon: AlarmClock },
   { label: '系统用户', to: '/users', icon: User },
+  { label: '使用说明', to: '/operate-descript', icon: Monitor },
 ]
 
 function updateViewport() {

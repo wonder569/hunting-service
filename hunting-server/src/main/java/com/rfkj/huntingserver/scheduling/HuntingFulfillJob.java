@@ -33,12 +33,23 @@ public class HuntingFulfillJob {
 
     @Scheduled(fixedDelayString = "${app.hunting.fulfill-interval-ms:60000}", initialDelayString = "${app.hunting.fulfill-initial-delay-ms:1000}")
     public void run() {
-        if (!props.isEnabled() || !platform.isEnabled()) {
+        if (!props.isEnabled()) {
             return;
         }
+        var batch = PageRequest.of(0, props.getFulfillMaxTasksPerRound());
+        for (String taskId : tasks.findStoppedHuntingTasksWithPendingWork(Instant.now(), batch)) {
+            try {
+                fulfill.discardStoppedWork(taskId);
+            } catch (RuntimeException e) {
+                log.warn("无法清理已停止寻人任务的待执行工作 taskId={} errorType={}", taskId, e.getClass().getSimpleName());
+            }
+        }
         fulfill.recoverUnconfirmedUploads();
+        if (!platform.isEnabled()) {
+            return;
+        }
         boolean shortage = false;
-        for (String taskId : tasks.findDueHuntingTasks(Instant.now(), PageRequest.of(0, props.getFulfillMaxTasksPerRound()))) {
+        for (String taskId : tasks.findDueHuntingTasks(Instant.now(), batch)) {
             try {
                 shortage |= fulfill.fulfill(taskId);
             } catch (RuntimeException e) {

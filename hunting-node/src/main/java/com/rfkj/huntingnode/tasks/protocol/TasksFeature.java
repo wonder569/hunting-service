@@ -25,12 +25,13 @@ public final class TasksFeature implements McpFeature {
 
     @Override
     public Set<String> methods() {
-        return Set.of("tasks/get", "tasks/update", "tasks/cancel");
+        return Set.of("tasks/get", "tasks/update", "tasks/cancel", "hunting/tasks/find-submission");
     }
 
     @Override
     public void capabilities(McpSchema.ServerCapabilities.Builder builder) {
         builder.extension(TaskResults.EXTENSION, Map.of());
+        builder.extension("io.rfkj.hunting/task-submission", Map.of());
     }
 
     public static boolean supported(McpRequestContext context) {
@@ -58,6 +59,15 @@ public final class TasksFeature implements McpFeature {
     public Mono<? extends McpAsyncResponse<? extends McpSchema.Result>> handle(McpRequestContext context, Object raw) {
         return Mono.fromCallable(() -> {
             requireSupport(context);
+            if ("hunting/tasks/find-submission".equals(context.method())) {
+                if (!(raw instanceof Map<?, ?> lookup) || !(lookup.get("submissionKey") instanceof String key)
+                        || key.isBlank() || key.length() > 128) {
+                    throw McpException.invalidParams("submissionKey must be a non-blank string of at most 128 characters");
+                }
+                var found = executor.replaySubmission(owner(context), key);
+                if (found == null) throw McpException.invalidParams("Submission not found");
+                return McpAsyncResponse.result(found);
+            }
             if (!(raw instanceof Map<?, ?> params) || !(params.get("taskId") instanceof String taskId)
                     || taskId.isBlank()) {
                 throw McpException.invalidParams("taskId must be a non-empty string");

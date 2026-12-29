@@ -9,6 +9,8 @@ import com.rfkj.huntingserver.repo.ChannelRepo;
 import com.rfkj.huntingserver.repo.TaskAttemptRepo;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.util.List;
 import java.util.Map;
@@ -96,6 +98,41 @@ class CandidateResultIngestorTest {
                 Map.of("resumeId", "42", "resumeFile", NODE_URI)));
         assertEquals(0, ingestor.ingestScheduled("run", result));
         verify(artifacts).resolve(FILE);
+        verifyNoInteractions(candidates);
+    }
+
+    @Test
+    void malformedRowsDoNotPreventMappingValidRows() {
+        when(channels.findById(4)).thenReturn(Optional.of(new Channel(4, "前程无忧", QCWY, null, null, null)));
+        var result = Map.of("candidates", List.of(
+                Map.of("candidateName", "bad-type", "resumeSize", Map.of("invalid", 1)),
+                Map.of("candidateName", "bad-uri", "resumeFileUri", "https:// bad"),
+                Map.of("candidateName", "valid")));
+
+        assertEquals(1, ingestor.ingestAttempt(attempt("collect"), result));
+        assertEquals("valid", captured().getCandidateName());
+    }
+
+    @Test
+    void writeFailureIsNotSwallowedOrRetriedInTheSameTransaction() {
+        when(channels.findById(4)).thenReturn(Optional.of(new Channel(4, "前程无忧", QCWY, null, null, null)));
+        var result = Map.of("candidates", List.of(Map.of("candidateName", "candidate", "externalId", "42")));
+        var failure = new DataIntegrityViolationException("database write failure");
+        when(candidates.upsert(any())).thenThrow(failure);
+
+        assertSame(failure, assertThrows(DataIntegrityViolationException.class,
+                () -> ingestor.ingestAttempt(attempt("collect"), result)));
+        verify(candidates).upsert(any());
+    }
+
+    @Test
+    void repositoryLookupFailureIsNotTreatedAsMalformedInput() {
+        var failure = new DataAccessResourceFailureException("database unavailable");
+        when(channels.findById(4)).thenThrow(failure);
+        var result = Map.of("candidates", List.of(Map.of("candidateName", "candidate")));
+
+        assertSame(failure, assertThrows(DataAccessResourceFailureException.class,
+                () -> ingestor.ingestAttempt(attempt("collect"), result)));
         verifyNoInteractions(candidates);
     }
 

@@ -77,19 +77,16 @@ public class GroovyScriptService {
     }
 
     @Transactional
-    public GroovyScriptForm create(GroovyScriptForm form) {
+    public GroovyScriptForm create(GroovyScriptForm.Input form) {
         if (form == null) {
             throw ApiException.badRequest("工具脚本信息不能为空");
         }
-        String title = requireTitle(form.title());
+        String content = form.scriptContent();
+        var metadata = validator.validate(content);
+        String title = requireTitle(metadata.title());
         if (scripts.existsByTitle(title)) {
             throw ApiException.conflict("脚本标题已存在：" + title);
         }
-        String content = form.scriptContent();
-        if (content == null || content.isBlank()) {
-            throw ApiException.badRequest("Groovy 脚本正文不能为空");
-        }
-        validator.validate(content);
         String version = form.version() == null || form.version().isBlank()
                 ? "1.0" : form.version().trim();
         if (version.length() > 64) {
@@ -100,7 +97,7 @@ public class GroovyScriptService {
             script.setGroup(requireGroup(form.group()));
         }
         script.setTitle(title);
-        script.setDescription(normalizeDescription(form.description()));
+        script.setDescription(normalizeDescription(metadata.description()));
         script.setVersion(version);
         script.setActivated(normalizeActivated(form.activated(), "Y"));
         script.setScriptContent(content);
@@ -111,23 +108,13 @@ public class GroovyScriptService {
     }
 
     @Transactional
-    public GroovyScriptForm update(Integer id, GroovyScriptForm form) {
+    public GroovyScriptForm update(Integer id, GroovyScriptForm.Input form) {
         if (form == null) {
             throw ApiException.badRequest("工具脚本信息不能为空");
         }
         GroovyScript script = findById(id);
         if (form.group() != null) {
             script.setGroup(requireGroup(form.group()));
-        }
-        if (form.title() != null) {
-            String title = requireTitle(form.title());
-            if (!title.equals(script.getTitle()) && scripts.existsByTitleAndIdNot(title, id)) {
-                throw ApiException.conflict("脚本标题已存在：" + title);
-            }
-            script.setTitle(title);
-        }
-        if (form.description() != null) {
-            script.setDescription(normalizeDescription(form.description()));
         }
         if (form.version() != null) {
             String version = form.version().isBlank() ? "1.0" : form.version().trim();
@@ -140,10 +127,13 @@ public class GroovyScriptService {
             script.setActivated(normalizeActivated(form.activated(), script.getActivated()));
         }
         if (form.scriptContent() != null) {
-            if (form.scriptContent().isBlank()) {
-                throw ApiException.badRequest("Groovy 脚本正文不能为空");
+            var metadata = validator.validate(form.scriptContent());
+            String title = requireTitle(metadata.title());
+            if (!title.equals(script.getTitle()) && scripts.existsByTitleAndIdNot(title, id)) {
+                throw ApiException.conflict("脚本标题已存在：" + title);
             }
-            validator.validate(form.scriptContent());
+            script.setTitle(title);
+            script.setDescription(normalizeDescription(metadata.description()));
             script.setScriptContent(form.scriptContent());
             script.setMd5(CommonStringUtils.md5(form.scriptContent()));
         }

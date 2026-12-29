@@ -324,18 +324,40 @@ class SqliteTaskStoreTest {
     }
 
     @Test
+    void v1MigrationPreservesTasksAndKeyedSubmissionsRollBackAtomically() throws Exception {
+        Path database = database();
+        String legacy;
+        try (SqliteTaskStore store = new SqliteTaskStore(database)) {
+            legacy = store.create("alice", null, 10).taskId();
+            assertTrue(store.complete(legacy, Map.of("legacy", true)));
+        }
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE task_submissions");
+            statement.execute("PRAGMA user_version=1");
+        }
+        try (SqliteTaskStore store = new SqliteTaskStore(database)) {
+            assertEquals(Map.of("legacy", true), store.get(legacy, "alice").result());
+            assertThrows(IllegalStateException.class, () -> store.createOrGetSubmission("alice", null, null, 10));
+            // A failed key insert must not leave an unpaired working task.
+            assertEquals(0, store.failInterrupted());
+            assertTrue(store.createOrGetSubmission("alice", "new", null, 10).created());
+        }
+    }
+
+    @Test
     void unknownSchemaVersionIsRejectedWithoutLeakingLock() throws Exception {
         Path database = directory.resolve("future.db");
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
              Statement statement = connection.createStatement()) {
-            statement.execute("PRAGMA user_version=2");
+            statement.execute("PRAGMA user_version=3");
         }
         assertThrows(IllegalStateException.class, () -> new SqliteTaskStore(database));
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
              Statement statement = connection.createStatement()) {
             try (ResultSet rows = statement.executeQuery("PRAGMA user_version")) {
                 assertTrue(rows.next());
-                assertEquals(2, rows.getInt(1));
+                assertEquals(3, rows.getInt(1));
             }
             statement.execute("PRAGMA user_version=0");
         }
@@ -354,7 +376,7 @@ class SqliteTaskStoreTest {
             field.setAccessible(true);
             Connection connection = (Connection) field.get(store);
             try (Statement statement = connection.createStatement()) {
-                for (Map.Entry<String, String> setting : Map.of("user_version", "1", "journal_mode", "wal",
+                for (Map.Entry<String, String> setting : Map.of("user_version", "2", "journal_mode", "wal",
                         "busy_timeout", "5000", "synchronous", "2", "foreign_keys", "1").entrySet()) {
                     try (ResultSet rows = statement.executeQuery("PRAGMA " + setting.getKey())) {
                         assertTrue(rows.next());

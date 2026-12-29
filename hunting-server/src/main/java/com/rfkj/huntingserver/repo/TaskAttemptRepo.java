@@ -55,8 +55,21 @@ public interface TaskAttemptRepo extends JpaRepository<TaskAttempt, Long>, JpaSp
 
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("update TaskAttempt a set a.errorCode = :code, a.reason = :reason where a.id = :id and a.status = 'RUNNING'")
-    int recordUnconfirmed(@Param("id") Long id, @Param("code") String code, @Param("reason") String reason);
+    @Query("update TaskAttempt a set a.resultPayload = :payload, a.errorCode = 'RESULT_PENDING' "
+            + "where a.id = :id and a.status = 'RUNNING' and (a.errorCode is null or a.errorCode <> 'RESULT_PENDING')")
+    int stageResult(@Param("id") Long id, @Param("payload") String payload);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update TaskAttempt a set a.status = 'CANCELLED', a.errorCode = 'COLLECTION_STOPPED', "
+            + "a.reason = '寻人任务已停止采集', a.endedAt = :now where a.taskId = :taskId "
+            + "and a.status in ('QUEUED', 'SUBMITTED')")
+    int stopNotStartedCollection(@Param("taskId") String taskId, @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update TaskAttempt a set a.status = :status, a.errorCode = 'REVIEW_RESOLVED', "
+            + "a.reason = :reason, a.endedAt = :now where a.id = :id and a.status = 'NEEDS_REVIEW'")
+    int resolveReview(@Param("id") Long id, @Param("status") String status,
+                      @Param("reason") String reason, @Param("now") Instant now);
 
     /**
      * 抢占排队执行段：只有仍是 QUEUED 时才绑定账号/节点并转入 SUBMITTED。
@@ -88,7 +101,8 @@ public interface TaskAttemptRepo extends JpaRepository<TaskAttempt, Long>, JpaSp
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update TaskAttempt a set a.status = :status, a.resultPayload = :resultPayload, "
             + "a.errorCode = :errorCode, a.reason = :reason, a.endedAt = :endedAt, a.lastPollAt = :endedAt "
-            + "where a.id = :id and a.status in ('SUBMITTED', 'RUNNING')")
+            + "where a.id = :id and a.status in ('SUBMITTED', 'RUNNING') "
+            + "and (:errorCode is null or :errorCode <> 'OUTCOME_UNKNOWN' or a.errorCode is null or a.errorCode <> 'RESULT_PENDING')")
     int finishIfActive(@Param("id") Long id,
                        @Param("status") String status,
                        @Param("resultPayload") String resultPayload,

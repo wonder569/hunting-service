@@ -9,12 +9,19 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface HuntingUploadRepo extends JpaRepository<HuntingUpload, Long> {
 
     List<HuntingUpload> findByTaskIdOrderByIdAsc(String taskId);
 
+    List<HuntingUpload> findByTaskIdAndStatusOrderByIdAsc(String taskId, String status, Pageable page);
+
+    Optional<HuntingUpload> findByIdAndTaskId(Long id, String taskId);
+
     long countByTaskIdAndStatus(String taskId, String status);
+
+    long countByTaskIdAndStatusIn(String taskId, List<String> statuses);
 
     long countByStatusAndSentAtGreaterThanEqual(String status, Instant start);
 
@@ -23,8 +30,9 @@ public interface HuntingUploadRepo extends JpaRepository<HuntingUpload, Long> {
     @Modifying
     @Query("update HuntingUpload u set u.status = :status, u.attempts = u.attempts + :increment, "
             + "u.updatedAt = :now, u.sentAt = :sentAt, u.platformAssetId = :assetId, u.lastError = :error "
-            + "where u.id = :id and u.status = :expected")
-    int transition(@Param("id") Long id, @Param("expected") String expected, @Param("status") String status,
+            + "where u.id = :id and u.status = :expected and u.attempts = :attempts")
+    int transition(@Param("id") Long id, @Param("expected") String expected, @Param("attempts") int attempts,
+                   @Param("status") String status,
                    @Param("increment") int increment, @Param("now") Instant now, @Param("sentAt") Instant sentAt,
                    @Param("assetId") String assetId, @Param("error") String error);
 

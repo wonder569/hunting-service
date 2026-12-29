@@ -32,12 +32,12 @@ import static org.mockito.Mockito.*;
 
 class CandidateResultWiringTest {
     @Test
-    void dispatcherIngestsRawResultOnlyIfSuccessWriteWins() {
+    void dispatcherPassesRawResultWithTruncatedDisplayPayloadToCompletionService() {
         var attempts = mock(TaskAttemptRepo.class);
         var clients = mock(NodeMcpClients.class);
-        var ingestor = mock(CandidateResultIngestor.class);
+        var completion = mock(AttemptCompletionService.class);
         var dispatcher = new TaskDispatcher(attempts, mock(AccountRepo.class), mock(EdgeNodeRepo.class),
-                clients, mock(TaskQueueService.class), new TaskQueueProperties(), mock(TaskCancelService.class), ingestor);
+                clients, mock(TaskQueueService.class), new TaskQueueProperties(), mock(TaskCancelService.class), completion);
         var attempt = new TaskAttempt();
         attempt.setId(1L);
         attempt.setStatus(TaskAttemptStatus.SUBMITTED);
@@ -47,14 +47,14 @@ class CandidateResultWiringTest {
         var result = Map.of("candidates", List.of(Map.of("candidateName", "candidate", "candidateDescription", "x".repeat(18000))));
         when(attempts.findById(1L)).thenReturn(Optional.of(attempt));
         when(attempts.markRunning(eq(1L), any())).thenReturn(1);
-        when(clients.callToolForAccount(2, "collect", Map.of())).thenReturn(result);
-        when(attempts.finishIfActive(eq(1L), eq(TaskAttemptStatus.SUCCEEDED), contains("truncated"), isNull(), isNull(), any()))
-                .thenReturn(0, 1);
+        when(attempts.stageResult(eq(1L), contains("candidateDescription"))).thenReturn(1);
+        when(clients.callToolForAccount(null, 2, "collect", Map.of())).thenReturn(result);
 
         ReflectionTestUtils.invokeMethod(dispatcher, "runAttempt", 1L);
-        verifyNoInteractions(ingestor);
-        ReflectionTestUtils.invokeMethod(dispatcher, "runAttempt", 1L);
-        verify(ingestor).ingestAttempt(same(attempt), same(result));
+
+        verify(completion).finish(eq(1L), eq(TaskAttemptStatus.SUCCEEDED), contains("truncated"),
+                isNull(), isNull(), same(result));
+        verify(attempts, never()).finishIfActive(any(), any(), any(), any(), any(), any());
     }
 
     @Test

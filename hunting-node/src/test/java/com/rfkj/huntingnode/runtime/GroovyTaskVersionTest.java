@@ -34,13 +34,13 @@ class GroovyTaskVersionTest {
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             core.compileAndRegister("""
                     [name: 'versioned', inputSchema: [type: 'object'], handler: { args ->
-                        context.entered.countDown()
-                        context.release.await()
+                        args.entered.countDown()
+                        args.release.await()
                         'old'
                     }]
                     """);
             GroovyCore.CompiledTool old = core.requireTool("versioned");
-            var result = workers.submit(() -> core.invoke(old, Map.of(), Map.of("entered", entered, "release", release)));
+            var result = workers.submit(() -> core.invoke(old, Map.of("entered", entered, "release", release), Map.of()));
             try {
                 assertTrue(entered.await(3, TimeUnit.SECONDS));
                 core.compileAndRegister(source("new"));

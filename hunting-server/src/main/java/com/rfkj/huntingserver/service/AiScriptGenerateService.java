@@ -85,17 +85,10 @@ public class AiScriptGenerateService {
             reference = form.scriptContent();
         }
 
-        String raw = callModel(systemPrompt(), userPrompt(requirement, modify, reference, snapshot));
+        String raw = callModel(systemPrompt(), userPrompt(requirement, modify, reference, snapshot,
+                trimToNull(form.title()), trimToNull(form.description())));
         String script = extractScript(raw);
-
-        String title = trimToNull(form.title());
-        String description = trimToNull(form.description());
-        if (title == null) {
-            title = deriveTitle(requirement);
-        }
-        String version = modify ? "1.0" : "1.0";
-        GroovyScriptForm saved = scriptService.create(new GroovyScriptForm(
-                null, title, description, version, "N", script, null));
+        GroovyScriptForm saved = scriptService.create(new GroovyScriptForm.Input("1.0", "N", script, null));
         return AiGenerateScriptResult.of(saved);
     }
 
@@ -250,12 +243,19 @@ public class AiScriptGenerateService {
         return stripped;
     }
 
-    private static String userPrompt(String requirement, boolean modify, String reference, String snapshot) {
+    private static String userPrompt(String requirement, boolean modify, String reference, String snapshot,
+                                     String title, String description) {
         StringBuilder sb = new StringBuilder();
         if (modify) {
             sb.append("请修改下面的已有脚本，使其满足以下新需求。\n\n需求：\n").append(requirement).append("\n");
         } else {
             sb.append("请根据以下需求，从零生成一个工具脚本。\n\n需求：\n").append(requirement).append("\n");
+        }
+        if (title != null) {
+            sb.append("\n请将以下展示标题写入顶层 title：\n").append(title).append('\n');
+        }
+        if (description != null) {
+            sb.append("\n请将以下描述写入顶层 description：\n").append(description).append('\n');
         }
         if (snapshot != null) {
             sb.append("\n页面 DOM 快照（供确定选择器）：\n").append(snapshot).append("\n");
@@ -272,8 +272,8 @@ public class AiScriptGenerateService {
         return """
                 你是招聘平台的浏览器自动化脚本专家。你为 MCP 工具节点编写 Groovy 脚本。
 
-                每个脚本顶层必须返回一个 Map，包含四个字段：
-                [name, description, inputSchema, handler]
+                每个脚本顶层必须返回一个 Map，包含 [name, description, inputSchema, handler]，
+                并用可选的 title 字段提供简短的展示标题；title 不用于工具调用。
 
                 1. name：唯一工具名，snake_case，带渠道前缀（如 qcwy_xxx）。
                 2. description：一句话说明工具做什么。
@@ -309,11 +309,6 @@ public class AiScriptGenerateService {
 
                 只输出脚本，不要解释。
                 """;
-    }
-
-    private static String deriveTitle(String requirement) {
-        String t = requirement.replaceAll("\\s+", "").trim();
-        return t.length() > 40 ? t.substring(0, 40) : (t.isEmpty() ? "未命名脚本" : t);
     }
 
     private static String trimToNull(String value) {

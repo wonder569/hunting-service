@@ -38,6 +38,9 @@ public final class SqliteTaskStore implements AutoCloseable {
                         Map<String, Object> result, Map<String, Object> error,
                         Map<String, Object> inputRequests, boolean cancelRequested) { }
 
+    /** A null task denotes a retained key whose original task expired. */
+    public record Submission(Entry task, boolean created) { }
+
     public SqliteTaskStore(Path database) {
         try {
             Path path = Objects.requireNonNull(database, "database").toAbsolutePath().normalize();
@@ -70,7 +73,7 @@ public final class SqliteTaskStore implements AutoCloseable {
             try (ResultSet rows = statement.executeQuery("PRAGMA user_version")) {
                 version = rows.next() ? rows.getInt(1) : -1;
             }
-            if (version != 0 && version != 1) {
+            if (version < 0 || version > 2) {
                 throw new IllegalStateException("Unsupported task schema version: " + version);
             }
             statement.execute("PRAGMA journal_mode=WAL");
@@ -111,7 +114,28 @@ public final class SqliteTaskStore implements AutoCloseable {
                     return null;
                 });
             }
-            // Fail at open, rather than treating an incompatible/corrupt v1 schema as not found.
+            if (version < 2) {
+                transaction(() -> {
+                    try (Statement ddl = connection.createStatement()) {
+                        // No cascading foreign key: purging a task must never release its submission key.
+                        ddl.execute("""
+                                CREATE TABLE task_submissions (
+                                    owner TEXT NOT NULL,
+                                    submission_key TEXT NOT NULL,
+                                    task_id TEXT NOT NULL,
+                                    PRIMARY KEY (owner, submission_key)
+                                ) WITHOUT ROWID
+                                """);
+                        ddl.execute("PRAGMA user_version=2");
+                    }
+                    return null;
+                });
+            }
+            // Fail at open, rather than treating an incompatible/corrupt schema as not found.
+            try (ResultSet ignored = statement.executeQuery(
+                    "SELECT owner, submission_key, task_id FROM task_submissions LIMIT 0")) {
+                // Schema validation only.
+            }
             try (ResultSet ignored = statement.executeQuery("SELECT task_id, owner, status, status_message, "
                     + "created_at, last_updated_at, created_at_ms, ttl_ms, poll_interval_ms, result_json, "
                     + "error_json, cancel_requested FROM tasks LIMIT 0")) {
@@ -125,19 +149,62 @@ public final class SqliteTaskStore implements AutoCloseable {
     }
 
     public synchronized Entry create(String owner, Long ttlMs, long pollIntervalMs) {
-        return operation(() -> {
-            if (owner == null || (ttlMs != null && ttlMs < 0) || pollIntervalMs < 0) {
-                throw new IllegalStateException("Owner is required; TTL and poll interval must be non-negative");
+        return operation(() -> insertTask(owner, ttlMs, pollIntervalMs));
+    }
+
+    /** Returns null for an unused key, distinct from an expired submission. */
+    public synchronized Submission findSubmission(String owner, String key) {
+        return operation(() -> lookupSubmission(owner, key));
+    }
+
+    public synchronized Submission createOrGetSubmission(String owner, String key, Long ttlMs, long pollIntervalMs) {
+        return operation(() -> transaction(() -> {
+            Submission prior = lookupSubmission(owner, key);
+            if (prior != null) {
+                return prior;
             }
-            String taskId = UUID.randomUUID().toString();
-            Instant now = Instant.now();
-            String timestamp = now.toString();
-            update("INSERT INTO tasks(task_id, owner, status, created_at, last_updated_at, "
-                            + "created_at_ms, ttl_ms, poll_interval_ms) VALUES (?, ?, 'working', ?, ?, ?, ?, ?)",
-                    taskId, owner, timestamp, timestamp, now.toEpochMilli(), ttlMs, pollIntervalMs);
-            return new Entry(taskId, owner, "working", null, timestamp, timestamp, ttlMs,
-                    pollIntervalMs, null, null, new LinkedHashMap<>(), false);
-        });
+            Entry entry = insertTask(owner, ttlMs, pollIntervalMs);
+            update("INSERT INTO task_submissions(owner, submission_key, task_id) VALUES (?, ?, ?)",
+                    owner, key, entry.taskId());
+            return new Submission(entry, true);
+        }));
+    }
+
+    private Submission lookupSubmission(String owner, String key) throws SQLException {
+        try (PreparedStatement query = prepare("""
+                SELECT t.task_id, t.status, t.status_message, t.created_at, t.last_updated_at,
+                       t.created_at_ms, t.ttl_ms, t.poll_interval_ms, t.cancel_requested
+                FROM task_submissions s LEFT JOIN tasks t ON t.task_id=s.task_id AND t.owner=s.owner
+                WHERE s.owner=? AND s.submission_key=?
+                """, owner, key);
+             ResultSet rows = query.executeQuery()) {
+            if (!rows.next()) {
+                return null;
+            }
+            String taskId = rows.getString("task_id");
+            if (taskId == null || expired(rows, System.currentTimeMillis())) {
+                return new Submission(null, false);
+            }
+            long ttl = rows.getLong("ttl_ms");
+            Long nullableTtl = rows.wasNull() ? null : ttl;
+            return new Submission(new Entry(taskId, owner, rows.getString("status"), rows.getString("status_message"),
+                    rows.getString("created_at"), rows.getString("last_updated_at"), nullableTtl,
+                    rows.getLong("poll_interval_ms"), null, null, Map.of(), rows.getBoolean("cancel_requested")), false);
+        }
+    }
+
+    private Entry insertTask(String owner, Long ttlMs, long pollIntervalMs) throws SQLException {
+        if (owner == null || (ttlMs != null && ttlMs < 0) || pollIntervalMs < 0) {
+            throw new IllegalStateException("Owner is required; TTL and poll interval must be non-negative");
+        }
+        String taskId = UUID.randomUUID().toString();
+        Instant now = Instant.now();
+        String timestamp = now.toString();
+        update("INSERT INTO tasks(task_id, owner, status, created_at, last_updated_at, "
+                        + "created_at_ms, ttl_ms, poll_interval_ms) VALUES (?, ?, 'working', ?, ?, ?, ?, ?)",
+                taskId, owner, timestamp, timestamp, now.toEpochMilli(), ttlMs, pollIntervalMs);
+        return new Entry(taskId, owner, "working", null, timestamp, timestamp, ttlMs,
+                pollIntervalMs, null, null, new LinkedHashMap<>(), false);
     }
 
     public synchronized Entry get(String taskId, String owner) {

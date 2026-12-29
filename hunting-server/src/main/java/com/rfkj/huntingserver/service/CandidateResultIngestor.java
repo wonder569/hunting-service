@@ -13,8 +13,9 @@ import com.rfkj.huntingserver.repo.ChannelRepo;
 import com.rfkj.huntingserver.repo.TaskAttemptRepo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.nio.file.Files;
@@ -57,10 +58,12 @@ public class CandidateResultIngestor {
         this.artifacts = artifacts;
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
     public int ingestAttempt(TaskAttempt attempt, Object result) {
         return ingest(attempt.getTaskId(), attempt, result);
     }
 
+    @Transactional
     public int ingestScheduled(String runId, Object result) {
         return ingest(runId, null, result);
     }
@@ -84,24 +87,12 @@ public class CandidateResultIngestor {
             if (!(item instanceof Map<?, ?> row)) {
                 continue;
             }
-            try {
-                CandidateUpsert input = mapRow(taskId, dispatch, envelope, row, qcwy, explicit);
-                if (input == null) {
-                    continue;
-                }
-                try {
-                    candidates.upsert(input);
-                } catch (DataIntegrityViolationException e) {
-                    // 唯一键竞争时旧事务已回滚，重新查找；不能在失败的事务里重试。
-                    if (input.getExternalId() == null) {
-                        throw e;
-                    }
-                    candidates.upsert(input);
-                }
+            CandidateUpsert input = mapRow(taskId, dispatch, envelope, row, qcwy, explicit);
+            if (input != null) {
+                // Do not swallow or retry a failed write inside this transaction. In particular, a
+                // uniqueness race must retry the entire completion in a fresh transaction.
+                candidates.upsert(input);
                 count++;
-            } catch (RuntimeException e) {
-                // 一条脏数据不影响其余候选人，日志不打印简历或候选人字段。
-                log.warn("跳过无法回流的候选人 task={}, error={}", taskId, e.getClass().getSimpleName());
             }
         }
         return count;
@@ -125,7 +116,13 @@ public class CandidateResultIngestor {
         }
         fields.remove("candidateChatStatus");
         fields.remove("candidateLastChatTime");
-        CandidateUpsert input = json.convertValue(fields, CandidateUpsert.class);
+        CandidateUpsert input;
+        try {
+            input = json.convertValue(fields, CandidateUpsert.class);
+        } catch (IllegalArgumentException e) {
+            log.warn("跳过字段格式无效的候选人 task={}", taskId);
+            return null;
+        }
         input.setExternalId(first(input.getExternalId(), legacyId));
         input.setCandidateName(first(input.getCandidateName(), legacyId));
         if (input.getProfileRaw() == null) {
@@ -138,28 +135,48 @@ public class CandidateResultIngestor {
         TaskAttempt origin = dispatch;
         if (origin == null) {
             Long attemptId = input.getSourceAttemptId();
-            if (attemptId == null && envelope.get("sourceAttemptId") != null) {
-                attemptId = Long.valueOf(envelope.get("sourceAttemptId").toString());
+            Object envelopeId = envelope.get("sourceAttemptId");
+            if (attemptId == null && envelopeId != null) {
+                try {
+                    attemptId = Long.valueOf(envelopeId.toString());
+                } catch (NumberFormatException e) {
+                    return null;
+                }
             }
             if (attemptId != null) {
                 origin = attempts.findById(attemptId)
-                        .filter(a -> TaskAttemptStatus.SUCCEEDED.equals(a.getStatus())).orElseThrow();
+                        .filter(a -> TaskAttemptStatus.SUCCEEDED.equals(a.getStatus())).orElse(null);
+                if (origin == null) {
+                    return null;
+                }
             }
         }
-        Integer accountId = origin != null ? origin.getAccountId()
-                : input.getRelateAccount() != null ? input.getRelateAccount() : integer(envelope.get("relateAccount"));
-        Integer channelId = origin != null ? origin.getChannelId()
-                : input.getRelateChannel() != null ? input.getRelateChannel() : integer(envelope.get("relateChannel"));
+        Integer accountId;
+        Integer channelId;
+        try {
+            accountId = origin != null ? origin.getAccountId()
+                    : input.getRelateAccount() != null ? input.getRelateAccount() : integer(envelope.get("relateAccount"));
+            channelId = origin != null ? origin.getChannelId()
+                    : input.getRelateChannel() != null ? input.getRelateChannel() : integer(envelope.get("relateChannel"));
+        } catch (NumberFormatException e) {
+            return null;
+        }
         if (origin == null && accountId != null) {
-            Account account = accounts.findById(accountId).orElseThrow();
-            if (channelId != null && !channelId.equals(account.getRelateChannel())) {
+            Account account = accounts.findById(accountId).orElse(null);
+            if (account == null || (channelId != null && !channelId.equals(account.getRelateChannel()))) {
                 return null;
             }
             channelId = account.getRelateChannel();
         }
         String source = first(input.getCandidateSource(), text(envelope.get("candidateSource")), qcwy ? QCWY_SOURCE : null);
         if (channelId != null) {
-            Channel channel = channels.findById(channelId).orElseThrow();
+            Channel channel = channels.findById(channelId).orElse(null);
+            if (channel == null) {
+                if (dispatch != null) {
+                    throw new IllegalStateException("Missing bound channel: " + channelId);
+                }
+                return null;
+            }
             source = first(channel.getChannelUrl(), channel.getChannelName());
         } else if (source != null) {
             List<Channel> matching = channels.findByChannelUrlOrChannelNameOrderByIdAsc(source,
@@ -189,7 +206,12 @@ public class CandidateResultIngestor {
             }
         }
         if (uri != null) {
-            URI parsed = URI.create(uri);
+            URI parsed;
+            try {
+                parsed = URI.create(uri);
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
             String path = parsed.getRawPath();
             String name = path == null ? null : path.substring(path.lastIndexOf('/') + 1);
             boolean nodeLocal = uri.startsWith(NODE_SCHEME);

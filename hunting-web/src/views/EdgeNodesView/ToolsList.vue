@@ -116,6 +116,7 @@
       <div v-loading="dialogLoading">
         <AppForm ref="formRef" :form-items="formItems" :form-data="formData" />
         <div class="editor-label">Groovy 脚本 <span class="required">*</span></div>
+        <div class="muted script-hint">保存时从脚本的 title 和 description 更新标题和描述；未设置 title 时使用 name。</div>
         <GroovyCodeEditor
           v-model="scriptContent"
           height="420px"
@@ -332,13 +333,12 @@ const accounts = ref<Account[]>([])
 const accountsLoading = ref(false)
 
 const formItems: FormItem[] = [
-  { prop: 'title', label: '脚本标题', type: 'input', col: 16, required: true, placeholder: '例如：BOSS 关键词搜索' },
   { prop: 'version', label: '版本号', type: 'input', col: 8, required: true, placeholder: '1.0' },
   {
     prop: 'activated',
     label: '状态',
     type: 'select',
-    col: 12,
+    col: 8,
     required: true,
     options: [
       { label: '启用', value: 'Y' },
@@ -349,18 +349,18 @@ const formItems: FormItem[] = [
     prop: 'group',
     label: '分组',
     type: 'select',
-    col: 12,
+    col: 8,
     required: true,
     options: groovyScriptGroups.map((group) => ({ label: group, value: group })),
   },
-  { prop: 'description', label: '描述', type: 'textarea', rows: 2, row: true },
 ]
 
 function defaultScript() {
   const suffix = Date.now().toString().slice(-6)
   return `return [
     name: 'new-tool-${suffix}',
-    description: '新节点工具',
+    title: '新节点工具 ${suffix}',
+    description: '按关键词执行工具操作',
     inputSchema: [
         type: 'object',
         properties: [
@@ -376,8 +376,6 @@ function defaultScript() {
 
 function emptyForm(): GroovyScriptForm {
   return {
-    title: '',
-    description: '',
     group: '其他',
     version: '1.0',
     activated: 'Y',
@@ -483,8 +481,6 @@ async function openEdit(id: number, startRepair = false) {
     const res = await getGroovyScript(id)
     if (run !== editRun || !dialogVisible.value) return
     formData.value = {
-      title: res.data.title,
-      description: res.data.description ?? '',
       group: res.data.group,
       version: res.data.version ?? '1.0',
       activated: res.data.activated ?? 'Y',
@@ -558,8 +554,6 @@ async function submitScript() {
     return
   }
   const payload: GroovyScriptForm = {
-    title: form.title,
-    description: form.description ?? '',
     group: form.group,
     version: form.version ?? '1.0',
     activated: form.activated ?? 'Y',

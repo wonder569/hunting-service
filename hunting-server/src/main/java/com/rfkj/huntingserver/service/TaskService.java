@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 任务的后台查询与基础维护。任务状态流转由后续的任务执行模块负责，
@@ -38,6 +39,7 @@ public class TaskService {
         String taskId = PageSupport.text(params, "taskId");
         String taskType = PageSupport.text(params, "taskType");
         String taskStatus = PageSupport.text(params, "taskStatus");
+        String callbackBlockedStatus = PageSupport.text(params, "callbackBlockedStatus");
         Specification<Task> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             PageSupport.addLike(cb, predicates, root.get("traceId"), traceId);
@@ -47,6 +49,9 @@ public class TaskService {
             }
             if (taskStatus != null) {
                 predicates.add(cb.equal(root.get("taskStatus"), taskStatus));
+            }
+            if (callbackBlockedStatus != null) {
+                predicates.add(cb.equal(root.get("callbackBlockedStatus"), callbackBlockedStatus));
             }
             return predicates.isEmpty() ? cb.conjunction() : cb.and(predicates.toArray(new Predicate[0]));
         };
@@ -64,6 +69,10 @@ public class TaskService {
         if (task == null) {
             throw ApiException.badRequest("任务信息不能为空");
         }
+        if (task.getMqRequestKey() != null || task.getCallbackBlockedStatus() != null
+                || task.getCallbackBlockedReason() != null || task.isCallbackRefreshPending()) {
+            throw ApiException.badRequest("MQ 寻人任务及其回调状态不可由通用接口创建");
+        }
         String taskId = task.getTaskId() == null ? "" : task.getTaskId().trim();
         if (taskId.isEmpty()) {
             throw ApiException.badRequest("任务 ID 不能为空");
@@ -76,9 +85,14 @@ public class TaskService {
 
     @Transactional
     public Task update(Integer id, Task input) {
-        Task existing = findById(id);
+        Task existing = lockExisting(id);
         if (input == null) {
             throw ApiException.badRequest("任务信息不能为空");
+        }
+        if (TaskCancelService.managed(existing) && ((input.getTaskId() != null
+                && !existing.getTaskId().equals(input.getTaskId().trim())) || (input.getParamsPayload() != null
+                && !Objects.equals(existing.getParamsPayload(), input.getParamsPayload())))) {
+            throw ApiException.conflict("不可修改 MQ 寻人任务的业务 ID 或原始条件");
         }
         if (input.getTaskId() != null) {
             String taskId = input.getTaskId().trim();
@@ -104,10 +118,20 @@ public class TaskService {
 
     @Transactional
     public void delete(Integer id) {
-        Task existing = findById(id);
+        Task existing = lockExisting(id);
+        if (TaskCancelService.managed(existing)) {
+            throw ApiException.conflict("不可删除 MQ 寻人任务及其回传对账记录");
+        }
         taskRepo.delete(existing);
     }
 
+    private Task lockExisting(Integer id) {
+        Task task = taskRepo.lockById(id);
+        if (task == null) {
+            throw ApiException.notFound("任务不存在，可能已被删除");
+        }
+        return task;
+    }
 
     /**
      * 按业务任务 ID 读取原始结果文本。

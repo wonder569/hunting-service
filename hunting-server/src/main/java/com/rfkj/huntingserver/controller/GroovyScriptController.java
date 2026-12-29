@@ -38,12 +38,12 @@ public class GroovyScriptController {
     }
 
     @PostMapping
-    public GroovyScriptForm create(@RequestBody GroovyScriptForm form) {
+    public GroovyScriptForm create(@RequestBody GroovyScriptForm.Input form) {
         return groovyScriptService.create(form);
     }
 
     @PutMapping("/{id}")
-    public GroovyScriptForm update(@PathVariable Integer id, @RequestBody GroovyScriptForm form) {
+    public GroovyScriptForm update(@PathVariable Integer id, @RequestBody GroovyScriptForm.Input form) {
         return groovyScriptService.update(id, form);
     }
 

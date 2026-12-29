@@ -24,7 +24,18 @@ public class TaskQueueProperties {
     /** 单个执行段从开始运行到超时的上限，避免节点失联后一直占用账号与节点。 */
     private int maxJobSeconds = 1800;
 
-    /** 一个执行段最多向节点发起调用的次数（含结果未知后的重试）。 */
+    /** 查询失败或取消后等待节点确认停止的最长时间。 */
+    private int nodeConfirmationSeconds = 60;
+
+    public int getNodeConfirmationSeconds() {
+        return nodeConfirmationSeconds;
+    }
+
+    public void setNodeConfirmationSeconds(int nodeConfirmationSeconds) {
+        this.nodeConfirmationSeconds = nodeConfirmationSeconds;
+    }
+
+    /** 调用前的派发尝试上限，也用于限制丢回执后的只读查询次数。 */
     private int maxSubmitAttempts = 3;
 
     /** 单轮调度最多派发的执行段数量。 */

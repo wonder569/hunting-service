@@ -3,7 +3,6 @@ package com.rfkj.huntingserver.controller;
 import com.rfkj.huntingserver.dto.PageResult;
 import com.rfkj.huntingserver.dto.TaskAttemptRequest;
 import com.rfkj.huntingserver.entity.TaskAttempt;
-import com.rfkj.huntingserver.scheduling.TaskDispatcher;
 import com.rfkj.huntingserver.service.TaskQueueService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -43,6 +42,14 @@ public class TaskQueueController {
     @PostMapping
     public TaskAttempt enqueue(@RequestBody TaskAttemptRequest request) {
         return taskQueueService.enqueue(request);
+    }
+
+    public record ReviewResolution(String status, String reason) { }
+
+    @PostMapping("/{id}/review-resolution")
+    public Map<String, Boolean> resolveReview(@PathVariable Long id, @RequestBody ReviewResolution resolution) {
+        taskQueueService.resolveReview(id, resolution.status(), resolution.reason());
+        return Map.of("success", true);
     }
 
     @GetMapping("/by-task/{taskId}")

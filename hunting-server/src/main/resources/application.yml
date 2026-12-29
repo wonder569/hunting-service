@@ -104,9 +104,10 @@ app:
     # 每轮调度间隔；一轮内先回收孤儿/超时执行段，再派发排队执行段。
     dispatch-interval-ms: ${TASK_QUEUE_DISPATCH_INTERVAL_MS:5000}
     initial-delay-ms: ${TASK_QUEUE_INITIAL_DELAY_MS:10000}
-    # 单个执行段最长执行时间；超时后中断执行线程并释放账号/节点占用。
+    # 执行超时后不假定远端已停。确认期限过后进入人工核实并保留必要的资源隔离。
     max-job-seconds: ${TASK_QUEUE_MAX_JOB_SECONDS:1800}
-    # 同一执行段最多向节点发起调用的次数（含结果未知后的重试）。
+    node-confirmation-seconds: ${TASK_QUEUE_NODE_CONFIRMATION_SECONDS:60}
+    # 调用前的派发尝试上限，也用于限制提交回执丢失后的只读查询次数。
     max-submit-attempts: ${TASK_QUEUE_MAX_SUBMIT_ATTEMPTS:3}
     # 单轮最多派发的执行段数量，避免一次调度占用过久。
     max-dispatch-per-tick: ${TASK_QUEUE_MAX_DISPATCH_PER_TICK:20}

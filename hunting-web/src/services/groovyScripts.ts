@@ -16,17 +16,13 @@ export interface GroovyScriptListItem {
 }
 
 export interface GroovyScriptForm {
-  title: string
   group: GroovyScriptGroup
-  description?: string
   version?: string
   activated?: string
   scriptContent?: string
 }
 
-export interface GroovyScriptDetail extends GroovyScriptForm {
-  id: number
-  md5?: string | null
+export interface GroovyScriptDetail extends GroovyScriptListItem {
   scriptContent: string
 }
 

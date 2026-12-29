@@ -51,7 +51,8 @@ class NodeTaskProtocolTest {
             McpTransportRequest request = call.getArgument(0);
             calls.add(request);
             var result = switch (request.method()) {
-                case "tools/call" -> Map.of("resultType", "task", "taskId", "node-task-13", "status", "working");
+                case "tools/call", "hunting/tasks/find-submission" ->
+                        Map.of("resultType", "task", "taskId", "node-task-13", "status", "working");
                 case "tasks/cancel" -> Map.of("resultType", "complete");
                 case "tasks/get" -> Map.of("resultType", "complete", "taskId", "node-task-13", "status", "cancelled");
                 default -> throw new AssertionError(request.method());
@@ -59,11 +60,15 @@ class NodeTaskProtocolTest {
             return Flux.just(JsonRpc.JSONRPCResponse.result(request.message().id(), result));
         });
         var client = new NodeMcpClients(mock(EdgeNodeRepo.class), accounts, channels, manager, mock(ArtifactService.class));
-        var submitted = client.submitTask(7, 2, "collect", Map.of("account", "must-not-win"));
+        var submitted = client.submitTask(7, 2, "collect", Map.of("account", "must-not-win"), "stable-key");
+        assertEquals(submitted.id(), client.findSubmittedTask(7, "stable-key").id());
         client.cancelTask(7, submitted.id());
         assertTrue(client.getTask(7, submitted.id()).terminal());
-        assertEquals(List.of("tools/call", "tasks/cancel", "tasks/get"), calls.stream().map(McpTransportRequest::method).toList());
-        assertEquals(List.of("collect", "node-task-13", "node-task-13"), calls.stream().map(McpTransportRequest::name).toList());
+        assertEquals(List.of("tools/call", "hunting/tasks/find-submission", "tasks/cancel", "tasks/get"),
+                calls.stream().map(McpTransportRequest::method).toList());
+        assertEquals("collect", calls.getFirst().name());
+        assertEquals("stable-key", assertInstanceOf(Map.class, calls.get(1).message().params()).get("submissionKey"));
+        assertEquals("node-task-13", calls.get(2).name());
         for (McpTransportRequest request : calls) {
             var params = assertInstanceOf(Map.class, request.message().params());
             var meta = assertInstanceOf(Map.class, params.get("_meta"));
@@ -73,6 +78,7 @@ class NodeTaskProtocolTest {
         }
         var submitParams = assertInstanceOf(Map.class, calls.getFirst().message().params());
         assertEquals("account", assertInstanceOf(Map.class, submitParams.get("arguments")).get("account"));
-        assertEquals("node-task-13", assertInstanceOf(Map.class, calls.get(1).message().params()).get("taskId"));
+        assertEquals("stable-key", assertInstanceOf(Map.class, submitParams.get("_meta")).get("hunting/submissionKey"));
+        assertEquals("node-task-13", assertInstanceOf(Map.class, calls.get(2).message().params()).get("taskId"));
     }
 }

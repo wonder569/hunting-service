@@ -73,6 +73,18 @@ class GroovyToolDispatchTest {
         assertTrue(first(result).contains(message), () -> first(result));
     }
 
+    @Test void toolsListPublishesAndUpdatesScriptTitle() {
+        String source = "[name: 'search_candidates', inputSchema: [type: 'object'], handler: { args -> 'ok' }]";
+        for (String title : List.of("搜索候选人", "查找候选人")) {
+            manager.syncScripts(List.of(new GroovyToolManager.ScriptData(1, title, null, "same-md5", null, source)));
+            var listed = (List<?>) result(rpc("tools/list", Map.of(), Map.of())).get("tools");
+            assertEquals(1, listed.size());
+            var tool = object(listed.getFirst());
+            assertEquals("search_candidates", tool.get("name"));
+            assertEquals(title, tool.get("title"));
+        }
+    }
+
     @Test void compositionAndLosslessResults() {
         var child = McpSchema.CallToolResult.builder().structuredContent(Map.of("answer", 42))
                 .addContent(McpSchema.ResourceLink.builder("artifact:///file", "artifact").build())
