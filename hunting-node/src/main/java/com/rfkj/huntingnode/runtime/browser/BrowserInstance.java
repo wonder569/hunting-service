@@ -1,7 +1,7 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.browser;
 
 import com.rfkj.huntingnode.cdpsdk.ChromeBrowser;
-
+import com.rfkj.huntingnode.runtime.policy.AnchorPolicy;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -65,12 +65,12 @@ public class BrowserInstance {
     }
 
     /** 上次打开该归一化目标后落定的 host+path；没有记录返回 null。 */
-    String settledUrl(String normalizedTarget) {
+    public String settledUrl(String normalizedTarget) {
         return normalizedTarget == null ? null : settledUrls.get(normalizedTarget);
     }
 
     /** 记录一次真实导航并等地址稳定后的落定 host+path，供后续 open 判定"已经在该目标上"。 */
-    void rememberSettledUrl(String normalizedTarget, String settledPathKey) {
+    public void rememberSettledUrl(String normalizedTarget, String settledPathKey) {
         if (normalizedTarget == null || normalizedTarget.isEmpty()
                 || settledPathKey == null || settledPathKey.isEmpty()) {
             return;

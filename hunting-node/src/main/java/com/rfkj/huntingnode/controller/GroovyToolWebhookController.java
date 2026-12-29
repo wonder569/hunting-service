@@ -1,6 +1,6 @@
 package com.rfkj.huntingnode.controller;
 
-import com.rfkj.huntingnode.runtime.GroovyToolManager;
+import com.rfkj.huntingnode.runtime.groovy.GroovyToolManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

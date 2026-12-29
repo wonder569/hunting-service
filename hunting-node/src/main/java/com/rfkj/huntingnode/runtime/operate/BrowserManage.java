@@ -1,5 +1,6 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.operate;
 
+import com.rfkj.huntingnode.runtime.browser.BrowserCore;
 import groovy.lang.Closure;
 
 /**

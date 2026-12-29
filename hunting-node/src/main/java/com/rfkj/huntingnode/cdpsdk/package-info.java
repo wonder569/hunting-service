@@ -7,6 +7,6 @@
  *   <li>{@link com.rfkj.huntingnode.cdpsdk.CdpException}：CDP 通信与命令异常</li>
  * </ul>
  *
- * <p>业务侧（连接池、会话锁、脚本白名单、网络监测）位于 {@code com.rfkj.huntingnode.runtime}。</p>
+ * <p>业务侧（连接池、会话锁、脚本白名单、网络监测）位于 {@code com.rfkj.huntingnode.runtime} 及其子包（browser / policy / operate / artifact / groovy）。</p>
  */
 package com.rfkj.huntingnode.cdpsdk;

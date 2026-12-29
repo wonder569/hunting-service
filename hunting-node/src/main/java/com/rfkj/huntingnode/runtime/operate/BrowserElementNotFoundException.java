@@ -1,4 +1,4 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.operate;
 
 /**
  * 等待页面元素可见超时。

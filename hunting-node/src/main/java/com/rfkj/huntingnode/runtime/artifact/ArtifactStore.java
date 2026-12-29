@@ -1,14 +1,13 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.artifact;
 
 import com.rfkj.huntingcommon.utils.ContentAddressedFiles;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /**
  * 节点本地产物缓存：内容寻址落盘 + 下载临时目录 + MCP 资源 URI 规则。

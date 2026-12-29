@@ -1,4 +1,4 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.policy;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -229,7 +229,7 @@ public class HumanBehavior {
         return ThreadLocalRandom.current().nextLong(lo, hi + 1);
     }
 
-    static void sleep(long ms) {
+    public static void sleep(long ms) {
         if (ms <= 0) return;
         try {
             Thread.sleep(ms);

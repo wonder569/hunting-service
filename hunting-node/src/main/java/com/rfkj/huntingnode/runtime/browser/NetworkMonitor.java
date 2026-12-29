@@ -1,4 +1,4 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.browser;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.rfkj.huntingnode.cdpsdk.CdpConnection;

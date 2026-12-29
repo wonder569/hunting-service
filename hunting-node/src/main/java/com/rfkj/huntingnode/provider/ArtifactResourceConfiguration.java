@@ -1,6 +1,6 @@
 package com.rfkj.huntingnode.provider;
 
-import com.rfkj.huntingnode.runtime.ArtifactStore;
+import com.rfkj.huntingnode.runtime.artifact.ArtifactStore;
 import io.modelcontextprotocol.modern.McpException;
 import io.modelcontextprotocol.modern.McpSchema;
 import io.modelcontextprotocol.modern.server.McpSyncResponse;

@@ -1,7 +1,8 @@
 package com.rfkj.huntingnode.service;
 
-import com.rfkj.huntingnode.runtime.BrowserCore;
-import com.rfkj.huntingnode.runtime.BrowserManage;
+import com.rfkj.huntingnode.runtime.browser.BrowserCore;
+import com.rfkj.huntingnode.runtime.operate.BrowserManage;
+import com.rfkj.huntingnode.runtime.operate.BrowserOperate;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.stereotype.Service;
 
@@ -12,7 +13,7 @@ import java.util.Map;
  * 精简 DOM 结构，无需依赖任何 Groovy 脚本。
  *
  * <p>与脚本内 {@code op.domSnapshot}/{@code op.query}/{@code op.inspectAt} 复用同一套
- * {@link com.rfkj.huntingnode.runtime.BrowserOperate} 实现，只是把「开会话 + 跑探针」包装成一个
+ * {@link BrowserOperate} 实现，只是把「开会话 + 跑探针」包装成一个
  * 可被 MCP 直接调用的工具。探活绑定真实账号与渠道（会话/登录态），复用 {@link BrowserManage#with}
  * 的排队加锁与释放语义。</p>
  *
@@ -41,7 +42,7 @@ public class DomProbeService {
         return bm.with(account.trim(), channel.trim(), new groovy.lang.Closure<Object>(this) {
             @Override
             public Object call(Object opObj) {
-                com.rfkj.huntingnode.runtime.BrowserOperate op = (com.rfkj.huntingnode.runtime.BrowserOperate) opObj;
+                BrowserOperate op = (BrowserOperate) opObj;
                 return switch (act) {
                     case "snapshot" -> op.domSnapshot(selector, 50, 60, 300);
                     case "query" -> {

@@ -1,4 +1,4 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.artifact;
 
 import com.rfkj.huntingcommon.utils.ContentAddressedFiles;
 import org.slf4j.Logger;

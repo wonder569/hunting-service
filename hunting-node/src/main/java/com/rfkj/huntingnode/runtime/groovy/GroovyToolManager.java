@@ -1,4 +1,4 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.groovy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

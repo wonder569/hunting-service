@@ -1,17 +1,13 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.browser;
 
 import com.rfkj.huntingcommon.ResourceKeys;
 import com.rfkj.huntingnode.cdpsdk.ChromeBrowser;
 import com.rfkj.huntingnode.cdpsdk.SystemBrowserResolver;
+import com.rfkj.huntingnode.runtime.artifact.ArtifactStore;
+import com.rfkj.huntingnode.runtime.policy.AnchorPolicy;
+import com.rfkj.huntingnode.runtime.policy.HumanBehavior;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
-
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
@@ -20,6 +16,12 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
 
 @Component
 public class BrowserCore {
@@ -65,7 +67,7 @@ public class BrowserCore {
     @Autowired(required = false)
     private HumanBehavior humanBehavior;
 
-    HumanBehavior humanBehavior() {
+    public HumanBehavior humanBehavior() {
         return humanBehavior != null ? humanBehavior : HumanBehavior.defaults();
     }
 
@@ -197,7 +199,7 @@ public class BrowserCore {
 
     private static final ThreadLocal<Integer> OPERATION_DEPTH = new ThreadLocal<>();
 
-    static boolean inOperationScope() {
+    public static boolean inOperationScope() {
         return OPERATION_DEPTH.get() != null;
     }
 

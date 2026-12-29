@@ -1,4 +1,4 @@
-package com.rfkj.huntingnode.runtime;
+package com.rfkj.huntingnode.runtime.browser;
 
 import com.rfkj.huntingnode.cdpsdk.ChromeBrowser;
 
