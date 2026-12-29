@@ -23,11 +23,16 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Groovy 脚本可用的浏览器操作门面（白名单）：只暴露页面操作与查询方法，
@@ -307,13 +312,20 @@ public class BrowserOperate {
 
     /**
      * 打开页面并等待业务就绪元素可见（SPA 依赖异步渲染，load 完成不代表页面可操作）。
-     * readySelector 为空时退化为普通 open。
+     * 当前页的 readySelector 已可见时不导航；readySelector 为空时退化为普通 open。
      */
     public String open(String url, String readySelector, long timeoutSeconds) {
-        open(url);
-        if (readySelector != null && !readySelector.isBlank()) {
-            page().releaseObject(awaitVisibleObjectId(readySelector, timeoutSeconds));
+        if (readySelector == null || readySelector.isBlank()) {
+            return open(url);
         }
+        String target = absoluteUrl(url);
+        requireTimeout(timeoutSeconds);
+        ChromeBrowser p = page();
+        if (visibleNow(p, readySelector)) {
+            return p.currentUrl();
+        }
+        open(target);
+        page().releaseObject(awaitVisibleObjectId(readySelector, timeoutSeconds));
         return page().currentUrl();
     }
 
@@ -725,6 +737,62 @@ public class BrowserOperate {
         }
     }
 
+    /**
+     * 在会话内惰性遍历虚拟列表。readWindow 读取当前窗口，keyOf 返回稳定业务键；
+     * advance 负责滚动和等待渲染，收到从 1 开始的连续推进次数，返回 false 表示没有更多窗口。
+     */
+    public <T> Iterator<T> virtualListIterator(int maxCount, int maxEmptyAdvances,
+                                              Function<BrowserOperate, List<T>> readWindow,
+                                              Function<T, ?> keyOf, Predicate<Integer> advance) {
+        ensureActive();
+        if (maxCount < 0 || maxEmptyAdvances <= 0) {
+            throw new IllegalArgumentException("maxCount 不能小于 0，maxEmptyAdvances 必须大于 0");
+        }
+        Objects.requireNonNull(readWindow, "readWindow");
+        Objects.requireNonNull(keyOf, "keyOf");
+        Objects.requireNonNull(advance, "advance");
+        Thread owner = Thread.currentThread();
+        return new Iterator<>() {
+            private final Set<Object> seen = new HashSet<>();
+            private T pending;
+            private int produced;
+            private boolean exhausted;
+
+            @Override
+            public boolean hasNext() {
+                if (Thread.currentThread() != owner) {
+                    throw new IllegalStateException("虚拟列表迭代器只能在创建线程使用");
+                }
+                ensureActive();
+                if (pending != null) return true;
+                if (exhausted || produced >= maxCount) return false;
+                for (int advances = 0; ; advances++) {
+                    ensureActive();
+                    for (T item : readWindow.apply(BrowserOperate.this)) {
+                        Object key = keyOf.apply(item);
+                        if (key != null && seen.add(key)) {
+                            pending = Objects.requireNonNull(item);
+                            return true;
+                        }
+                    }
+                    if (advances >= maxEmptyAdvances || !advance.test(advances + 1)) {
+                        exhausted = true;
+                        return false;
+                    }
+                }
+            }
+
+            @Override
+            public T next() {
+                if (!hasNext()) throw new NoSuchElementException();
+                T item = pending;
+                pending = null;
+                produced++;
+                return item;
+            }
+        };
+    }
+
     /** 等待元素出现且可见；超时返回 false。 */
     public boolean waitElement(String selector, long timeoutSeconds) {
         requireSelector(selector);
@@ -810,7 +878,7 @@ public class BrowserOperate {
         double[] target = clickTarget(p, objectId);
         humanMoveTo(p, target[0], target[1]);
         human.pauseBeforeClick();
-        p.dispatchMouseClick(target[0], target[1], p.getPageLoadTimeoutMs(), human.clickHoldMs());
+        p.dispatchMouseClick(target[0], target[1], human.clickHoldMs());
     }
 
     public void input(String selector, String inputValue, long timeoutSeconds) {
@@ -825,7 +893,7 @@ public class BrowserOperate {
                 double[] target = clickTarget(p, objectId);
                 humanMoveTo(p, target[0], target[1]);
                 human.pauseBeforeClick();
-                p.dispatchMouseClick(target[0], target[1], p.getPageLoadTimeoutMs(), human.clickHoldMs());
+                p.dispatchMouseClick(target[0], target[1], human.clickHoldMs());
             }
             p.callFunction(objectId, FOCUS_AND_SELECT_FN);
             if (inputValue.isEmpty()) {

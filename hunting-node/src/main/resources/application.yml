@@ -36,9 +36,6 @@ app:
     idle-evict-initial-delay-ms: ${BROWSER_IDLE_EVICT_INITIAL_DELAY_MS:60000}
     # 枚举系统安装的 Chrome / Edge，使用第一个找到的浏览器，通过原生 CDP（非 Selenium）驱动
     page-load-timeout-ms: 30000
-    # 点击后探测“是否触发整页导航”的窗口（毫秒）：窗口内主框架开始加载才等待 load 完成。
-    # SPA 路由跳转常晚于 150ms 才发起，漏判会导致后续操作打在旧页面上，这类站点可调到 300~500。
-    click-nav-probe-ms: ${BROWSER_CLICK_NAV_PROBE_MS:150}
     # 页面锚点：把页面状态当作浏览器实例的长期资产，避免每次任务都重复整页刷新同一地址
     anchor:
       # open 先校验锚点，命中即零导航返回；false 恢复“每次无条件整页导航”的旧行为

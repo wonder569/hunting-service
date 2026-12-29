@@ -45,10 +45,6 @@ public class BrowserCore {
     @Value("${app.browser.page-load-timeout-ms:30000}")
     private long pageLoadTimeoutMs = 30000;
 
-    /** 点击后探测是否发生导航的窗口；SPA 站点可调大（如 300~500）以免漏判跳转。 */
-    @Value("${app.browser.click-nav-probe-ms:150}")
-    private long clickNavProbeMs = 150;
-
     @Value("${app.browser.network.enabled:true}")
     private boolean networkMonitorEnabled = true;
 
@@ -160,7 +156,6 @@ public class BrowserCore {
         Path profileDir = ResourceKeys.resolveProfileDirectory(profileRoot, handleKey);
         ChromeBrowser page = ChromeBrowser.launch(resolveChromeBinary(), profileDir, pageLoadTimeoutMs);
         try {
-            page.setClickNavProbeMs(clickNavProbeMs);
             NetworkMonitor monitor = createNetworkMonitor(page);
             return new BrowserInstance(handleKey, page, toHomeUrl(channel), monitor, anchorPolicy());
         } catch (RuntimeException e) {

@@ -189,6 +189,58 @@ class GroovyToolDispatchTest {
         }
     }
 
+    @Test void groovyVirtualListReadsLazilyAndDeduplicatesAcrossWindows() {
+        var op = new BrowserOperate(null);
+        var shell = new groovy.lang.GroovyShell(new groovy.lang.Binding(Map.of("op", op)));
+        assertEquals(List.of(1, 2, 3), shell.evaluate("""
+                def first = [id: 1, name: 'Same']
+                def second = [id: 2, name: 'Same']
+                def windows = [[first, second], [first, second], [second, [id: 3]]]
+                def position = 0
+                def reads = 0
+                def iterator = op.virtualListIterator(3, 2,
+                    { browser -> assert browser.is(op); reads++; windows[position] },
+                    { row -> row.id },
+                    { round -> assert round == position + 1; position++; true })
+                assert reads == 0
+                assert iterator.hasNext() && iterator.hasNext() && reads == 1
+                def ids = [iterator.next().id, iterator.next().id]
+                assert position == 0 && reads == 2
+                ids << iterator.next().id
+                assert position == 2 && reads == 5
+                assert !iterator.hasNext() && reads == 5
+                ids
+                """));
+    }
+
+    @Test void talentSearchExampleCompiles() throws Exception {
+        String doc = java.nio.file.Files.readString(Path.of("src", "main", "java", "com", "rfkj", "huntingnode", "前程无忧.md"));
+        String marker = "name: 'qcwy_talent_search'";
+        int start = doc.lastIndexOf("```groovy", doc.indexOf(marker)) + "```groovy".length();
+        int end = doc.indexOf("```", start);
+        var definition = assertInstanceOf(Map.class, new groovy.lang.GroovyShell().evaluate(doc.substring(start, end)));
+        assertEquals("qcwy_talent_search", definition.get("name"));
+    }
+
+    @Test void virtualListStopsCleanlyAtBottomOrAfterStalling() {
+        var op = new BrowserOperate(null);
+        var rounds = new ArrayList<Integer>();
+        var stalled = op.virtualListIterator(5, 2, browser -> List.of("first"), key -> key,
+                round -> { rounds.add(round); return true; });
+        assertEquals("first", stalled.next());
+        assertFalse(stalled.hasNext());
+        assertThrows(NoSuchElementException.class, stalled::next);
+        assertEquals(List.of(1, 2), rounds);
+
+        var bottom = op.virtualListIterator(5, 2, browser -> List.of(), key -> key, round -> false);
+        assertFalse(bottom.hasNext());
+        var zero = op.virtualListIterator(0, 2, browser -> fail("must not read"), key -> key,
+                round -> fail("must not advance"));
+        assertFalse(zero.hasNext());
+        op.invalidate();
+        assertThrows(IllegalStateException.class, bottom::hasNext);
+    }
+
     @Test void taskInputResumesOnlyChildSharesTaskAndCancels() {
         try (var store = new SqliteTaskStore(directory.resolve("tools.sqlite"));
              var executor = new TaskExecutor(store, null, 10, 8, Duration.ofSeconds(20))) {

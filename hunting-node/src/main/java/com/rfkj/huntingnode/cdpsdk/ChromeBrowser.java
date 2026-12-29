@@ -61,8 +61,6 @@ public class ChromeBrowser implements AutoCloseable {
     private volatile String sessionId;
     /** 主框架 id：只有主框架开始加载才算一次导航，iframe 加载不应触发导航等待。 */
     private volatile String mainFrameId = "";
-    /** 点击后探测“是否发生导航”的窗口；SPA 路由跳转可能晚于默认 150ms 才发起。 */
-    private volatile long clickNavProbeMs = 150;
     /** Network 域是否已启用：切标签页后需要在新会话上重新启用，否则在途请求监测会失效。 */
     private volatile boolean networkEnabled;
 
@@ -79,7 +77,7 @@ public class ChromeBrowser implements AutoCloseable {
         this.sessionId = sessionId;
         this.pageLoadTimeoutMs = pageLoadTimeoutMs;
         // 跨进程导航后主框架 id 可能变化：用 frameNavigated（无 parentId 即主框架）持续校正，
-        // 否则 LoadWaiter 会拿旧 id 过滤掉真正的导航，点击后不再等待加载。
+        // 否则 LoadWaiter 会拿旧 id 过滤掉页面内导航的开始事件。
         this.mainFrameTracker = connection.addListener(node -> {
             // 必须显式取字段：构造参数 sessionId 会遮蔽字段，直接写 sessionId 会把初始会话固化进闭包
             if (!ChromeBrowser.this.sessionId.equals(node.path("sessionId").asText())) return;
@@ -326,15 +324,6 @@ public class ChromeBrowser implements AutoCloseable {
         return pageLoadTimeoutMs;
     }
 
-    /** 点击后探测导航的窗口毫秒数；SPA 站点可调大（如 300~500）以免漏判跳转。 */
-    public long getClickNavProbeMs() {
-        return clickNavProbeMs;
-    }
-
-    public void setClickNavProbeMs(long clickNavProbeMs) {
-        this.clickNavProbeMs = Math.max(0, clickNavProbeMs);
-    }
-
     /** 启用 Network 域（在途请求监测需要）。 */
     public void enableNetwork() {
         sendPage("Network.enable", MAPPER.createObjectNode());
@@ -489,7 +478,7 @@ public class ChromeBrowser implements AutoCloseable {
             if (result.path("loaderId").asText("").isBlank()) {
                 return;
             }
-            waiter.awaitLoad(timeoutMs, true, "页面加载超时: " + url);
+            waiter.awaitLoad(timeoutMs, "页面加载超时: " + url);
         } finally {
             waiter.close();
         }
@@ -532,7 +521,7 @@ public class ChromeBrowser implements AutoCloseable {
             if (!waiter.started.get()) {
                 throw new CdpException("页面内导航未触发: " + url);
             }
-            waiter.awaitLoad(timeoutMs, true, "页面内导航超时: " + url);
+            waiter.awaitLoad(timeoutMs, "页面内导航超时: " + url);
         } finally {
             waiter.close();
         }
@@ -553,7 +542,7 @@ public class ChromeBrowser implements AutoCloseable {
         LoadWaiter waiter = new LoadWaiter();
         try {
             sendPage("Page.reload", MAPPER.createObjectNode(), Duration.ofMillis(timeoutMs));
-            waiter.awaitLoad(timeoutMs, true, "页面刷新超时");
+            waiter.awaitLoad(timeoutMs, "页面刷新超时");
         } finally {
             waiter.close();
         }
@@ -683,47 +672,15 @@ public class ChromeBrowser implements AutoCloseable {
 
     // ---------------------------------------------------------------- input
 
-    public void dispatchMouseClick(double x, double y, long navTimeoutMs) {
-        dispatchMouseClick(x, y, navTimeoutMs, 0);
-    }
-
-    /**
-     * 点击指定坐标：按下与抬起之间保持 pressDurationMs（拟人按压时长），
-     * 随后在实例配置的探测窗口内判断是否触发整页导航并等待加载完成。
-     */
-    public void dispatchMouseClick(double x, double y, long navTimeoutMs, long pressDurationMs) {
-        dispatchMouseClick(x, y, navTimeoutMs, pressDurationMs, clickNavProbeMs);
-    }
-
-    /**
-     * 点击指定坐标，并显式指定导航探测窗口 navProbeMs：
-     * SPA 路由跳转往往晚于默认 150ms 才发起，窗口太短会漏判导航、提前返回。
-     */
-    public void dispatchMouseClick(double x, double y, long navTimeoutMs, long pressDurationMs, long navProbeMs) {
+    /** 发送鼠标点击，不等待导航或页面加载。 */
+    public void dispatchMouseClick(double x, double y, long pressDurationMs) {
         ensureOpen();
-        LoadWaiter waiter = new LoadWaiter();
-        try {
-            dispatchMouse("mouseMoved", x, y, false);
-            dispatchMouse("mousePressed", x, y, true);
-            if (pressDurationMs > 0) {
-                sleep(pressDurationMs);
-            }
-            dispatchMouse("mouseReleased", x, y, false);
-            // 点击可能触发整页跳转：短探测是否进入导航，进入后等 load 完成
-            long probeDeadline = System.currentTimeMillis() + Math.max(0, navProbeMs);
-            while (!waiter.started.get() && System.currentTimeMillis() < probeDeadline) {
-                sleep(10);
-            }
-            if (waiter.started.get()) {
-                try {
-                    waiter.awaitLoad(navTimeoutMs, false, null);
-                } catch (Exception e) {
-                    log.warn("点击后等待页面加载失败: url={}, msg={}", safeCurrentUrl(), e.getMessage());
-                }
-            }
-        } finally {
-            waiter.close();
+        dispatchMouse("mouseMoved", x, y, false);
+        dispatchMouse("mousePressed", x, y, true);
+        if (pressDurationMs > 0) {
+            sleep(pressDurationMs);
         }
+        dispatchMouse("mouseReleased", x, y, false);
     }
 
     public void dispatchMouseMove(double x, double y) {
@@ -962,14 +919,6 @@ public class ChromeBrowser implements AutoCloseable {
         }
     }
 
-    private String safeCurrentUrl() {
-        try {
-            return currentUrl();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
     // ---------------------------------------------------------------- lifecycle
 
     @Override
@@ -1027,13 +976,11 @@ public class ChromeBrowser implements AutoCloseable {
             });
         }
 
-        void awaitLoad(long timeoutMs, boolean throwOnTimeout, String timeoutMessage) {
+        void awaitLoad(long timeoutMs, String timeoutMessage) {
             try {
                 loaded.get(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
-                if (throwOnTimeout) {
-                    throw new CdpException(timeoutMessage + " (" + timeoutMs + "ms)");
-                }
+                throw new CdpException(timeoutMessage + " (" + timeoutMs + "ms)");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new CdpException("等待页面加载被中断", e);
